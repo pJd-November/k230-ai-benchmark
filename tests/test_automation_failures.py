@@ -1,10 +1,14 @@
 import json
 import tempfile
+import subprocess
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from kbench.automation import AutomationError, verify_board_results
-from kbench.transport.mtp_windows import MTPError, parse_helper_result, select_single_device
+from kbench.transport.mtp_windows import (
+    MTPError, WindowsCanMVMTP, parse_helper_result, select_single_device,
+)
 from kbench.transport.serial_canmv import CanMVSerialRunner, SerialCanMVError
 
 
@@ -30,6 +34,20 @@ class _FakeSerial:
 
 
 class AutomationFailureTests(unittest.TestCase):
+    def test_silent_mtp_helper_is_killed_on_deadline(self):
+        process = Mock()
+        process.communicate.side_effect = [
+            subprocess.TimeoutExpired("powershell", 31), ("", None)
+        ]
+        with patch("kbench.transport.mtp_windows.shutil.which", return_value="powershell"), \
+             patch("kbench.transport.mtp_windows.subprocess.Popen", return_value=process):
+            with self.assertRaises(MTPError) as caught:
+                WindowsCanMVMTP(Path("helper.ps1"), timeout_seconds=1).probe()
+        self.assertEqual(caught.exception.code, "MTP_HELPER_TIMEOUT")
+        process.communicate.assert_any_call(timeout=31)
+        process.kill.assert_called_once()
+        self.assertEqual(process.communicate.call_count, 2)
+
     def test_mtp_zero_devices_has_stable_code(self):
         with self.assertRaises(MTPError) as caught:
             select_single_device([])

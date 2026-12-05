@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>steel-ball-yolov8-320-int8 / K230评测报告</title>
+<style>
+:root{--bg:#08111f;--panel:#101d30;--line:#263954;--text:#edf5ff;--muted:#9db0ca;--cyan:#45d4d0;--amber:#ffca72;}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#07101d,#0c1930);color:var(--text);font-family:system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1180px;margin:auto;padding:46px 24px 72px}h1{font-size:clamp(30px,5vw,54px);margin:8px 0}h2{margin-top:38px}.eyebrow{color:var(--cyan);letter-spacing:.16em;font-size:12px}
+.status{display:inline-block;padding:6px 10px;border-radius:999px;background:#153c37;color:#8dffe8}.status.warn{background:#443619;color:var(--amber)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:26px 0}.card{background:rgba(16,29,48,.94);border:1px solid var(--line);border-radius:15px;padding:18px}.card span{display:block;color:var(--muted);font-size:13px}.card strong{display:block;font-size:28px;margin-top:8px}
+.panel{background:rgba(16,29,48,.88);border:1px solid var(--line);border-radius:16px;padding:18px;overflow:auto}table{border-collapse:collapse;width:100%;min-width:680px}th,td{padding:12px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-size:13px}code{color:#a9fff1;word-break:break-all}.note{color:var(--muted);line-height:1.7}
+</style></head><body><main>
+<div class="eyebrow">KBENCH / DONGSHANPI K230 / REAL DEVICE</div>
+<h1>steel-ball-yolov8-320-int8</h1>
+<span class="status ok">ok</span>
+<div class="grid">
+  <div class="card"><span>板端 mAP50</span><strong>77.88%</strong></div>
+  <div class="card"><span>板端 mAP50-95</span><strong>36.67%</strong></div>
+  <div class="card"><span>KPU 平均延迟</span><strong>22.52 ms</strong></div>
+  <div class="card"><span>算法链路 P95</span><strong>25.73 ms</strong></div>
+  <div class="card"><span>算法链路 FPS</span><strong>39.50</strong></div>
+  <div class="card"><span>样本完整性</span><strong>100/100</strong></div>
+</div>
+<h2>精度对比</h2><div class="panel"><table><thead><tr><th>运行端</th><th>Precision@0.25</th><th>Recall@0.25</th><th>mAP50</th><th>mAP50-95</th></tr></thead><tbody><tr><td>K230 INT8</td><td>67.27%</td><td>79.57%</td><td>77.88%</td><td>36.67%</td></tr><tr><td>ONNX FP32</td><td>82.75%</td><td>86.61%</td><td>86.63%</td><td>55.91%</td></tr><tr><td>差值（板端-参考）</td><td>-15.48%</td><td>-7.04%</td><td>-8.75%</td><td>-19.25%</td></tr></tbody></table></div>
+<h2>板端延迟</h2><div class="panel"><table><thead><tr><th>阶段</th><th>Mean</th><th>P50</th><th>P90</th><th>P95</th><th>P99</th></tr></thead><tbody><tr><td>Ai2d预处理</td><td>1.854 ms</td><td>1.819 ms</td><td>1.824 ms</td><td>1.825 ms</td><td>2.874 ms</td></tr><tr><td>KPU推理</td><td>22.522 ms</td><td>22.471 ms</td><td>22.620 ms</td><td>22.735 ms</td><td>22.807 ms</td></tr><tr><td>解码与NMS</td><td>0.941 ms</td><td>0.915 ms</td><td>1.179 ms</td><td>1.215 ms</td><td>1.338 ms</td></tr><tr><td>算法链路</td><td>25.317 ms</td><td>25.268 ms</td><td>25.521 ms</td><td>25.731 ms</td><td>26.372 ms</td></tr><tr><td>SD卡图片读取</td><td>127.772 ms</td><td>127.633 ms</td><td>135.342 ms</td><td>136.531 ms</td><td>138.232 ms</td></tr><tr><td>图片读取到结果</td><td>153.088 ms</td><td>152.838 ms</td><td>160.497 ms</td><td>161.727 ms</td><td>163.322 ms</td></tr></tbody></table></div>
+<h2>复现信息</h2><div class="panel"><p>模型 SHA256：<code>208A72D62523E30EA05E38434C0B3ABB7D2441AB3A08A1CE9C169B62D4AC70AE</code></p><p>数据集 SHA256：<code>43A2109B7965BC1309D31BB235B784AFC1D4FA8C11709170B4A06E02F140DE56</code></p><p>预处理：<code>RGB / NCHW / letterbox top_left / padding 114</code></p><p>固件：<code>CanMV-K230_DONGSHANPI_micropython_local_nncase_v2.9.0.img | CanMV v1.3-32-g5c8a7fa | nncase runtime 2.9.0</code></p><p>未报告失败：<strong>0</strong>；总失败记录：<strong>0</strong></p></div>
+<p class="note">固定验证集模式，置信度0.001收集候选，0.25报告Precision/Recall；AP使用IoU 0.50:0.95与101点插值。摄像头、显示和串口输出均不在计时区间内。</p>
+</main></body></html>

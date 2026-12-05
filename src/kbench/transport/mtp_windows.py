@@ -86,20 +86,17 @@ class WindowsCanMVMTP:
             )
         except OSError as exc:
             raise MTPError("MTP_HELPER_START_FAILED", str(exc)) from exc
-        assert process.stdout is not None
-        lines: list[str] = []
         try:
-            for raw_line in process.stdout:
-                line = raw_line.rstrip("\r\n")
-                lines.append(line)
-                if line and not line.startswith("KBENCH_MTP_RESULT "):
-                    self.emit(line)
-            returncode = process.wait(timeout=self.timeout_seconds + 30)
+            output, _ = process.communicate(timeout=self.timeout_seconds + 30)
         except subprocess.TimeoutExpired as exc:
             process.kill()
-            process.wait()
+            process.communicate()
             raise MTPError("MTP_HELPER_TIMEOUT", f"MTP {action} helper 超时") from exc
-        return parse_helper_result(lines, returncode)
+        lines = output.splitlines()
+        for line in lines:
+            if line and not line.startswith("KBENCH_MTP_RESULT "):
+                self.emit(line)
+        return parse_helper_result(lines, process.returncode)
 
     def probe(self) -> dict[str, Any]:
         result = self._invoke("Probe")

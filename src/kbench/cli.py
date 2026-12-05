@@ -13,13 +13,8 @@ import sys
 from pathlib import Path
 
 from kbench import __version__
-from kbench.automation import AutomationError, run_automated_benchmark
 from kbench.config import ConfigError, build_execution_plan, load_config
-from kbench.converter.nncase import NncaseConverter
-from kbench.deploy.canmv import prepare_canmv_batch
-from kbench.evaluate import evaluate_run
 from kbench.report.html import write_demo_report
-from kbench.reference.run import run_reference
 
 
 def _available(module: str) -> str:
@@ -84,6 +79,8 @@ def _sha256(path: Path) -> str:
 
 
 def command_compile(args: argparse.Namespace) -> int:
+    from kbench.converter.nncase import NncaseConverter
+
     config = load_config(args.config)
     if config.compile.compiler != "nncase":
         raise ConfigError(
@@ -104,6 +101,8 @@ def command_compile(args: argparse.Namespace) -> int:
 
 
 def command_prepare_board(args: argparse.Namespace) -> int:
+    from kbench.deploy.canmv import prepare_canmv_batch
+
     config = load_config(args.config)
     bundle = prepare_canmv_batch(
         config,
@@ -121,6 +120,8 @@ def command_prepare_board(args: argparse.Namespace) -> int:
 
 
 def command_reference(args: argparse.Namespace) -> int:
+    from kbench.reference.run import run_reference
+
     config = load_config(args.config)
     output = Path(args.output).resolve()
     summary = run_reference(config, output)
@@ -133,6 +134,8 @@ def command_reference(args: argparse.Namespace) -> int:
 
 
 def command_run(args: argparse.Namespace) -> int:
+    from kbench.automation import AutomationError, run_automated_benchmark
+
     config = load_config(args.config)
     try:
         result = run_automated_benchmark(
@@ -160,6 +163,8 @@ def command_run(args: argparse.Namespace) -> int:
 
 
 def command_evaluate(args: argparse.Namespace) -> int:
+    from kbench.evaluate import evaluate_run
+
     config = load_config(args.config)
     result = evaluate_run(
         config,

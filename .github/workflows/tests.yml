@@ -1,0 +1,25 @@
+name: Python checks
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  tests:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.10', '3.12']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install minimal CLI
+        run: python -m pip install -e .
+      - name: Test minimal CLI
+        run: |
+          python -m kbench --help
+          python -m kbench doctor
+          python -m kbench report-demo --output runs/demo/report.html
+      - name: Install test dependencies
+        run: python -m pip install -e ".[onnx,dev]"
+      - name: Run hardware-independent tests
+        run: python -m pytest -q

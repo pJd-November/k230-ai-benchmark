@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "k230-bench"
-version = "0.1.0"
+version = "0.4.0"
 description = "Reproducible model conversion, on-device benchmarking, and reporting for K230 edge AI."
 readme = "README.md"
 requires-python = ">=3.10"

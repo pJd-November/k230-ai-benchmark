@@ -28,6 +28,8 @@ ONNX/TFLite + 数据集 + 实验配置
 
 ## 快速开始
 
+首次使用请先阅读[支持范围、已知限制与第三方说明](docs/release_scope.md)。本项目是早期版本，当前实机自动化仅验证了Windows与指定韦东山CanMV固件。历史验收的[示例报告](examples/steel_ball/report.html)和[结构化结果](examples/steel_ball/run_manifest.json)可用于查看输出；HTML下载后用浏览器打开。
+
 建议使用Python 3.10或更高版本：
 
 ```powershell
@@ -35,6 +37,8 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e .
 ```
+
+以上最小安装支持环境检查、配置校验与示意报告。需要ONNX推理和数据集评测时执行 `python -m pip install -e ".[onnx]"`；运行测试执行 `python -m pip install -e ".[onnx,dev]"` 和 `python -m pytest`。实机部署请保留完整仓库目录结构，并自行准备模型和数据集；这些大文件不在仓库中。
 
 本项目当前使用独立Conda环境，复现命令为：
 
