@@ -1,6 +1,10 @@
 # 从新电脑和新板卡开始
 
-验证记录：本轮在独立Python 3.10环境（未安装nncase、PyTorch和Ultralytics）安装 `.[onnx]`，完成本地预检、3/3 ONNX推理及历史板端结果对比，报告status=ok。PT导出另外在固定Conda工具链中真实运行通过。当前无板卡连接，新增板端预检尚未实机验收。
+验证记录：在独立Python 3.10环境（未安装nncase、PyTorch和Ultralytics）安装 `.[onnx]`，完成本地预检、3/3 ONNX推理及历史板端结果对比，报告status=ok。PT导出另外在固定Conda工具链中真实运行通过。
+
+2026-12-05在现有韦东山K230上完成新增预检和3张示例的实机验收：MTP、COM3、必需库、CanMV版本字符串和存储检查通过；板端3/3、参考端3/3、失败0、报告status=ok。运行ID为 `steel-ball-mini_20261205_213301_eb8bdf`，算法链路P50/P95为24.921/25.298 ms。该记录验证现有板卡的新代码，不代表另购板卡或重新烧录固件的首次复现。
+
+验收发现此固件的 `statvfs` 返回 `frsize=0`、`bavail=0` 占位字段；预检已兼容使用 `bsize*bfree`，并记录采用的计算来源。正常文件系统的bavail为0仍视为没有可用空间。若出现 `SERIAL_WRITE_TIMEOUT`，先关闭其他串口应用并复位/重连；本次USB CDC无响应经物理复位恢复。
 
 ## 无板卡：先运行钢球小型示例
 

@@ -68,6 +68,17 @@ def check_local(config, model):
 
 def validate_board_info(info, required_bytes, expected_version):
     from kbench.transport.serial_canmv import SerialCanMVError
+    if "statvfs" in info:
+        stats = info["statvfs"]
+        if len(stats) < 5:
+            raise SerialCanMVError("BOARD_STORAGE_INVALID", "Incomplete statvfs result")
+        # DongshanPI CanMV RT-Smart returns frsize=bavail=0 but populates
+        # bsize and bfree. Preserve normal bavail semantics on other systems.
+        fallback = stats[1] == 0 and stats[4] == 0
+        block_size = stats[1] or stats[0]
+        blocks = stats[3] if fallback else stats[4]
+        info = {**info, "free_bytes": block_size * blocks,
+                "space_source": "bsize*bfree (CanMV fallback)" if fallback else "frsize*bavail"}
     required = required_bytes + max(8 * 1024 * 1024, required_bytes // 10)
     if info.get("free_bytes", -1) < required:
         raise SerialCanMVError("BOARD_SPACE_LOW", f"Need {required} bytes including safety margin")
@@ -95,7 +106,7 @@ def check_board(port, required_bytes, expected_version, timeout=20):
             "from libs.Utils import letterbox_pad_param,read_image;"
             "from libs.YOLO import YOLOv8;"
             "s=os.statvfs('/sdcard');"
-            "print('KBENCH_PREFLIGHT '+json.dumps({'free_bytes':s[1]*s[4],'python':sys.version}))"
+            "print('KBENCH_PREFLIGHT '+json.dumps({'statvfs':s,'python':sys.version}))"
         )
         connection.write(command.encode() + b"\r\n")
         deadline = time.monotonic() + timeout
@@ -108,5 +119,12 @@ def check_board(port, required_bytes, expected_version, timeout=20):
             if "ImportError:" in line:
                 raise SerialCanMVError("BOARD_LIBRARY_MISSING", line)
         raise SerialCanMVError("BOARD_PREFLIGHT_TIMEOUT", "No valid reply: " + " ".join(tail[-10:]))
+    except serial.SerialTimeoutException as exc:
+        raise SerialCanMVError(
+            "SERIAL_WRITE_TIMEOUT",
+            "USB CDC write timed out; reset/reconnect the board and close other serial applications",
+        ) from exc
+    except serial.SerialException as exc:
+        raise SerialCanMVError("SERIAL_IO_ERROR", str(exc)) from exc
     finally:
         connection.close()
