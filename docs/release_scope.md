@@ -10,7 +10,7 @@
 - 实机自动化必须从完整源码仓库运行。配置文件放在仓库的 `experiments/` 下，辅助脚本和板端程序从仓库读取；目前不支持把wheel单独安装到任意目录后进行实机部署。
 - 板端依赖固件提供的 `nncase_runtime`、`libs.Utils` 和 `libs.YOLO`。使用相同芯片但缺少这些库的固件不保证可用。
 - 仅支持同尺寸验证图片和 `top_left` letterbox；分类、分割、姿态及实时摄像头评测未验证。
-- `run` 接受已有kmodel；编译是单独的 `compile` 命令。PT导出ONNX目前需要用户自行完成。
+- `run` 接受已有kmodel；编译是单独的 `compile` 命令。`export-onnx`支持可信标准YOLO检测PT，固定opset17、batch1、无图内NMS，并对真实样例验证输出。
 
 ## 结果解释
 
@@ -27,7 +27,7 @@ CI测试在PC上运行，不编译kmodel、不连接板卡，也不代替实机�
 - nncase及K230/CanMV库来源：https://github.com/kendryte/nncase 和 https://github.com/kendryte/k230_canmv 。按对应版本的上游许可使用。
 - YOLO模型导出工具Ultralytics来源：https://github.com/ultralytics/ultralytics 。模型与工具的使用条件应单独核对。
 - ONNX Runtime来源：https://github.com/microsoft/onnxruntime 。
-- 本仓库不分发固件、上游CanMV库副本、训练数据或模型权重；本地 `tmp/` 中的调试副本不会提交。
+- 仓库包含用户授权的钢球小型示例：3张验证图、对应标签、PT/ONNX/kmodel。它不是完整训练数据集；模型的上游使用条件仍需单独核对。固件、CanMV库副本和其余数据不分发，本地 `tmp/` 不提交。
 
 ## 已知限制
 

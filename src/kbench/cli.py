@@ -249,6 +249,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    export = subparsers.add_parser("export-onnx", help="export a trusted standard YOLO detection PT with real-image validation")
+    export.add_argument("model")
+    export.add_argument("--output", required=True)
+    export.add_argument("--sample", required=True)
+    export.add_argument("--size", type=int, default=320)
+    export.set_defaults(handler=command_export)
+
+    preflight = subparsers.add_parser("preflight", help="check inputs; --board interrupts REPL and checks libraries/storage")
+    preflight.add_argument("config")
+    preflight.add_argument("--model", required=True)
+    preflight.add_argument("--board", action="store_true")
+    preflight.add_argument("--port")
+    preflight.set_defaults(handler=command_preflight)
+
     doctor = subparsers.add_parser("doctor", help="inspect the local toolchain")
     doctor.set_defaults(handler=command_doctor)
 
@@ -315,11 +329,47 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def command_export(args):
+    import json
+    from kbench.export import export_onnx
+    result = export_onnx(Path(args.model), Path(args.output), Path(args.sample), args.size)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def command_preflight(args):
+    import json
+    from kbench.preflight import check_local, check_board
+    from kbench.transport.serial_canmv import discover_canmv_port, SerialCanMVError
+    from kbench.transport.mtp_windows import WindowsCanMVMTP, MTPError
+    config = load_config(args.config)
+    result = {"local": check_local(config, Path(args.model).resolve())}
+    if args.board:
+        root = config.source_path.parent.parent
+        try:
+            result["mtp"] = WindowsCanMVMTP(root / "scripts/canmv_mtp.ps1", timeout_seconds=20).probe()
+            if not result["mtp"].get("sdcard"):
+                raise ConfigError("CanMV sdcard is not accessible")
+            port = discover_canmv_port(args.port)
+            from kbench.converter.nncase import IMAGE_SUFFIXES
+            images = sorted(p for p in (root / config.runtime.input).iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)[:config.runtime.repeat]
+            needed = Path(args.model).stat().st_size + sum(p.stat().st_size for p in images) + 1024 * 1024
+            profile = json.loads((root / config.compile.board_profile).read_text(encoding="utf-8"))
+            result["board"] = check_board(port, needed, profile["firmware"].get("canmv_version"))
+        except (SerialCanMVError, MTPError) as exc:
+            print(f"PREFLIGHT FAILED [{exc.code}]: {exc}", file=sys.stderr)
+            return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
         return int(args.handler(args))
-    except ConfigError as exc:
+    except (ConfigError, FileNotFoundError, ValueError) as exc:
         parser.error(str(exc))
+    except ImportError as exc:
+        parser.error(f"Missing dependency: {exc}. Install the command's extras: .[onnx] or .[export].")
     return 2

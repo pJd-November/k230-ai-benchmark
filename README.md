@@ -28,6 +28,8 @@ ONNX/TFLite + 数据集 + 实验配置
 
 ## 快速开始
 
+新电脑/新板卡接入、3张钢球真实样例以及PT导出命令见[逐步复现说明](docs/fresh_setup.md)。量化工作的下一阶段见[量化对比计划](docs/quantization_plan.md)。
+
 首次使用请先阅读[支持范围、已知限制与第三方说明](docs/release_scope.md)。本项目是早期版本，当前实机自动化仅验证了Windows与指定韦东山CanMV固件。历史验收的[示例报告](examples/steel_ball/report.html)和[结构化结果](examples/steel_ball/run_manifest.json)可用于查看输出；HTML下载后用浏览器打开。
 
 建议使用Python 3.10或更高版本：
@@ -38,7 +40,7 @@ python -m venv .venv
 python -m pip install -e .
 ```
 
-以上最小安装支持环境检查、配置校验与示意报告。需要ONNX推理和数据集评测时执行 `python -m pip install -e ".[onnx]"`；运行测试执行 `python -m pip install -e ".[onnx,dev]"` 和 `python -m pytest`。实机部署请保留完整仓库目录结构，并自行准备模型和数据集；这些大文件不在仓库中。
+以上最小安装支持环境检查、配置校验与示意报告。需要ONNX推理和数据集评测时执行 `python -m pip install -e ".[onnx]"`；运行测试执行 `python -m pip install -e ".[onnx,dev]"` 和 `python -m pytest`。实机部署请保留完整仓库目录结构。仓库包含3张图的钢球小型示例及对应模型；100张完整评测仍需自行准备原始数据。
 
 本项目当前使用独立Conda环境，复现命令为：
 
@@ -83,6 +85,9 @@ python -m pip install -e ".[yaml]"
 ```
 
 ## 当前命令
+
+- `kbench preflight CONFIG --model MODEL [--board]`：本地检查模型/数据契约；可选板端库、版本字符串、串口与剩余空间检查。`--board`会中断当前板端程序。
+- `kbench export-onnx PT --sample IMAGE --output ONNX`：导出可信标准YOLO检测模型并验证真实图片的PT/ONNX原始输出一致性。
 
 - `kbench run CONFIG --model MODEL [--port COMx]`：自动发现唯一CanMV MTP与USB CDC串口，生成独立部署包、运行板端100张推理、回收并校验结果、执行ONNX参考推理，最后生成完整HTML报告。这是日常评测的推荐入口。
 - `kbench doctor`：检查Python版本及可选工具链。

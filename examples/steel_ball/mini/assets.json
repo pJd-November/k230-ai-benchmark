@@ -1,0 +1,16 @@
+{
+  "source": "User-provided steel-ball model and three validation images",
+  "historical_board_date": "2026-09-15",
+  "sha256": {
+    "historical_board.jsonl": "26390f07aad0603e897bc4e1460dac5618884adfe5e9528d90db94e6049e7206",
+    "images/IMG_1735689687.png": "250d2515482bf286a8adc2eb5aece504ae5bc8972554e8e4e697ef52678a5bcf",
+    "images/IMG_1735689689.png": "cfea0734669af865f25dc963fc9efa9e9929f47f4d5f42cb8bf44fd612e75f48",
+    "images/IMG_1735689696.png": "75211ebdd12a153428d6731b735a1e5e13e8441f8c2f97cf288d616a76413af0",
+    "labels/IMG_1735689687.txt": "66dd97f59cc1119ae2955499df209233cb3d877150c697fca0fbf6319f4b7b95",
+    "labels/IMG_1735689689.txt": "840f7b920a0e14591f0eab501eefcf4339e030648f26b9c7b92c70a8c7d27201",
+    "labels/IMG_1735689696.txt": "a375f782d0e12818a7ad5e4a99ff0832d6e2c3232ffe0ff00db07d5b31a7946b",
+    "models/steel_ball.kmodel": "208a72d62523e30ea05e38434c0b3abb7d2441ab3a08a1ce9c169b62d4ac70ae",
+    "models/steel_ball.onnx": "4b28bcea323ec7a5c2178bbb263068dde3839ac2082254a6d827c08768df6d15",
+    "models/steel_ball.pt": "ff6f436d4281e17d0d59f2ed6e230c1b86ceec8d646739b189f1abd9013d4bec"
+  }
+}

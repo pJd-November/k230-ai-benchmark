@@ -181,6 +181,8 @@ def run_automated_benchmark(
     current_stage = "preflight"
     try:
         journal.stage(current_stage)
+        from kbench.preflight import check_local, check_board
+        journal.data["local_checks"] = check_local(config, model_path.resolve())
         if platform.system() != "Windows":
             raise AutomationError("WINDOWS_REQUIRED", "MTP 自动部署目前仅支持 Windows", current_stage)
         model_path = model_path.resolve()
@@ -233,16 +235,25 @@ def run_automated_benchmark(
         journal.data["mtp_device"] = device
         journal.write()
 
-        current_stage = "deploy"
-        journal.stage(current_stage, bundle=str(bundle.root), images=bundle.image_count)
-        deployment = mtp.deploy(bundle.root)
-        journal.data["deployment"] = deployment
-        journal.write()
-
         current_stage = "probe_serial"
         journal.stage(current_stage)
         selected_port = discover_canmv_port(port)
         journal.data["port"] = selected_port
+        journal.write()
+
+        current_stage = "board_preflight"
+        journal.stage(current_stage)
+        profile = json.loads((project_root / config.compile.board_profile).read_text(encoding="utf-8"))
+        journal.data["board_checks"] = check_board(
+            selected_port, sum(p.stat().st_size for p in bundle.root.rglob("*") if p.is_file()),
+            profile["firmware"].get("canmv_version"),
+        )
+        journal.write()
+
+        current_stage = "deploy"
+        journal.stage(current_stage, bundle=str(bundle.root), images=bundle.image_count)
+        deployment = mtp.deploy(bundle.root)
+        journal.data["deployment"] = deployment
         journal.write()
 
         current_stage = "board_run"

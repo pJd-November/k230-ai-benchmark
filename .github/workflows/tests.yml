@@ -23,3 +23,8 @@ jobs:
         run: python -m pip install -e ".[onnx,dev]"
       - name: Run hardware-independent tests
         run: python -m pytest -q
+      - name: Run real steel-ball mini example without hardware
+        run: |
+          python -m kbench preflight experiments/steel_ball_mini.json --model examples/steel_ball/mini/models/steel_ball.kmodel
+          python -m kbench reference experiments/steel_ball_mini.json --output runs/mini/reference.jsonl
+          python -m kbench evaluate experiments/steel_ball_mini.json --board-jsonl examples/steel_ball/mini/historical_board.jsonl --reference-jsonl runs/mini/reference.jsonl --output-dir runs/mini/report
