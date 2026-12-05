@@ -1,0 +1,24 @@
+name: k230bench
+channels:
+  - https://conda.anaconda.org/conda-forge
+dependencies:
+  - python=3.10
+  - llvm-openmp=17.0.6
+  - pip
+  - pip:
+      - --extra-index-url=https://download.pytorch.org/whl/cpu
+      - numpy==1.26.4
+      - PyYAML==6.0.2
+      - onnx==1.16.2
+      - onnxruntime==1.18.1
+      - opencv-python==4.10.0.84
+      - torch==2.5.1+cpu
+      - torchvision==0.20.1+cpu
+      - ultralytics==8.4.104
+      - nncase==2.9.0
+      - pytest==8.3.5
+      - pyserial==3.5
+      - -e .
+
+# Windows 的 nncase-kpu 2.9.0 需从官方 GitHub Release 手动安装。
+# 安装和 DLL 搜索路径配置见 docs/windows_e_drive_toolchain.md。

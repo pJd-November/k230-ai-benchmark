@@ -1,0 +1,33 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.ultralytics/
+work/
+tmp/
+gmodel_dump_dir/
+.codex/
+.env
+.env.*
+!.env.example
+
+# Generated benchmark artifacts
+runs/*
+!runs/.gitkeep
+artifacts/*
+!artifacts/.gitkeep
+
+# Large local assets
+models/*
+!models/.gitkeep
+datasets/*
+!datasets/.gitkeep
+图片及标签/
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

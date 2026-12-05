@@ -1,0 +1,2 @@
+"""Benchmark report generation."""
+

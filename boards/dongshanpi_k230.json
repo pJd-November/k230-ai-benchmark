@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "dongshanpi-k230",
+  "display_name": "韦东山 K230",
+  "vendor": "韦东山 / 100ASK",
+  "soc": "K230",
+  "runtime": "CanMV MicroPython",
+  "firmware": {
+    "image": "CanMV-K230_DONGSHANPI_micropython_local_nncase_v2.9.0.img",
+    "release": "local",
+    "canmv_version": "v1.3-32-g5c8a7fa",
+    "micropython_commit": "e00a144",
+    "build_date": "2025-07-09",
+    "nncase_runtime_version": "2.9.0"
+  },
+  "transport": [
+    "sdcard",
+    "usb_cdc"
+  ],
+  "notes": [
+    "最终kmodel必须使用与板端runtime匹配的nncase 2.9.0工具链。",
+    "CanMV版本与构建日期来自2026-09-15真实板卡sys.version回传。"
+  ]
+}
