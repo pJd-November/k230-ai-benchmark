@@ -19,6 +19,7 @@ jobs:
           python -m kbench --help
           python -m kbench doctor
           python -m kbench gui --help
+          python -m kbench desktop --help
           python -m kbench report-demo --output runs/demo/report.html
       - name: Install test dependencies
         run: python -m pip install -e ".[onnx,dev]"

@@ -249,6 +249,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    desktop = subparsers.add_parser("desktop", help="open the native desktop client (no browser)")
+    desktop.add_argument("--project", default=".")
+    desktop.add_argument("--python", help="external Python task engine")
+    desktop.set_defaults(handler=command_desktop)
+
     gui = subparsers.add_parser("gui", help="open the local graphical benchmark dashboard")
     gui.add_argument("--project", default=".")
     gui.add_argument("--port", type=int, default=8765)
@@ -333,6 +338,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--output", help="empty local output directory; defaults to runs/<run-id>")
     run.set_defaults(handler=command_run)
     return parser
+
+
+def command_desktop(args):
+    from kbench.desktop import launch
+    launch(args.project, args.python)
+    return 0
 
 
 def command_gui(args):

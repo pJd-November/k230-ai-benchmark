@@ -27,8 +27,9 @@ def project_file(root: Path, value: str, suffix: str) -> Path:
 
 
 class Dashboard:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, python_executable: str | None = None):
         self.root = root.resolve()
+        self.python_executable = python_executable or sys.executable
         self.token = secrets.token_urlsafe(32)
         self.lock = threading.Lock()
         self.job: dict | None = None
@@ -73,7 +74,7 @@ class Dashboard:
 
     def plan(self, action, config_value, model_value, port, job_dir, payload=None):
         payload = payload or {}
-        prefix = [sys.executable, "-u", "-B", "-m", "kbench"]
+        prefix = [self.python_executable, "-u", "-B", "-m", "kbench"]
         if action == "export":
             source = project_file(self.root, payload.get("checkpoint"), ".pt")
             sample_value = payload.get("sample")
@@ -111,8 +112,8 @@ class Dashboard:
                 project_file(self.root, payload["onnx"], ".onnx")
             # Worker creates a validated configuration copy for an optional ONNX
             # replacement. User configurations are never rewritten.
-            from kbench.gui_compile import validate_inputs
-            validate_inputs(self.root, config, payload.get("onnx"))
+            # Scientific dependencies are checked in the engine process. The
+            # native desktop launcher can therefore be packaged independently.
             destination = self.root / "artifacts" / "gui" / job_dir.name
             return [prefix[:4] + ["kbench.gui_compile", "--project", str(self.root),
                                  "--config", str(config), "--output", str(destination),
@@ -165,10 +166,21 @@ class Dashboard:
                         self.job["step"] = step
                         self._save()
                     log.write(f"[界面] 步骤 {step}/{len(commands)}: {command[4]} {command[5]}\n")
-                    process = subprocess.Popen(command, cwd=self.root, stdout=subprocess.PIPE,
+                    # A frozen desktop app must not inject its bundled DLLs
+                    # into a separately configured Python engine on Windows.
+                    frozen_windows = sys.platform == "win32" and getattr(sys, "frozen", False)
+                    if frozen_windows:
+                        import ctypes
+                        ctypes.windll.kernel32.SetDllDirectoryW(None)
+                    try:
+                        process = subprocess.Popen(command, cwd=self.root, stdout=subprocess.PIPE,
                                                stderr=subprocess.STDOUT, text=True,
                                                encoding="utf-8", errors="replace",
-                                               env=self._environment())
+                                               env=self._environment(),
+                                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    finally:
+                        if frozen_windows:
+                            ctypes.windll.kernel32.SetDllDirectoryW(sys._MEIPASS)
                     with process.stdout:
                         for line in process.stdout:
                             log.write(line)
@@ -192,7 +204,8 @@ class Dashboard:
     @staticmethod
     def _environment():
         import os
-        return {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI_") and k != "_MEIPASS2"}
+        return {**env, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
 
     def snapshot(self):
         with self.lock:

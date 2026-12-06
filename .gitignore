@@ -9,6 +9,7 @@ work/
 build/
 dist/
 experiments/gui_*.json
+.kbench-desktop.json
 tmp/
 gmodel_dump_dir/
 .codex/

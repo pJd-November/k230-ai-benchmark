@@ -1,0 +1,363 @@
+"""Native Tk desktop client; no HTTP listener, browser or embedded web view."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from kbench.gui import Dashboard
+
+
+BG, PANEL, FIELD, TEXT, MUTED, ACCENT = "#0b1119", "#142131", "#0f1925", "#edf4fc", "#acbdce", "#62e2bc"
+
+
+def read_report(root, relative):
+    directory = (root / relative).resolve()
+    if not directory.is_relative_to(root / "runs"):
+        raise ValueError("报告必须位于项目runs目录")
+    return json.loads((directory / "run_manifest.json").read_text(encoding="utf-8"))
+
+
+class Desktop:
+    def __init__(self, window, project, python):
+        self.window = window
+        self.project = Path(project).resolve()
+        self.engine = str(Path(python).resolve())
+        self.backend = Dashboard(self.project, self.engine)
+        self.catalog = {}
+        self.last_job = None
+        self.last_status = None
+        self.fields = {}
+        self.actions = []
+        self.reports = []
+        window.title("K230 Bench · 桌面评测客户端")
+        width = min(1220, window.winfo_screenwidth() - 60)
+        height = min(860, window.winfo_screenheight() - 90)
+        window.geometry(f"{width}x{height}")
+        window.minsize(min(980, width), min(700, height))
+        window.configure(background=BG)
+        self._style()
+        self._build()
+        self.refresh()
+        window.bind("<Control-r>", lambda _: self.start("example"))
+        window.protocol("WM_DELETE_WINDOW", self.close)
+        window.after(350, self.poll)
+
+    def _style(self):
+        style = ttk.Style(self.window)
+        style.theme_use("clam")
+        style.configure(".", font=("Microsoft YaHei UI", 10), background=PANEL, foreground=TEXT)
+        style.configure("TFrame", background=BG)
+        style.configure("TLabel", background=BG, foreground=TEXT)
+        style.configure("Muted.TLabel", foreground=MUTED)
+        style.configure("Title.TLabel", font=("Microsoft YaHei UI", 22, "bold"))
+        style.configure("TButton", background="#263c51", padding=(12, 8), borderwidth=0)
+        style.map("TButton", background=[("active", "#35556c")], foreground=[("disabled", "#738494")])
+        style.configure("Accent.TButton", background=ACCENT, foreground="#092c22", font=("Microsoft YaHei UI", 10, "bold"))
+        style.map("Accent.TButton", background=[("active", "#8af0d2")], foreground=[("disabled", "#738494")])
+        style.configure("TCombobox", fieldbackground=FIELD, background=PANEL, foreground=TEXT, padding=6)
+        style.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", TEXT)])
+        style.configure("TEntry", fieldbackground=FIELD, foreground=TEXT, padding=6)
+        style.configure("TCheckbutton", background=BG, foreground=TEXT)
+        style.configure("TNotebook", background=BG, borderwidth=0)
+        style.configure("TNotebook.Tab", background=PANEL, padding=(22, 10))
+        style.map("TNotebook.Tab", background=[("selected", "#254438")], foreground=[("selected", ACCENT)])
+        style.configure("Treeview", background=FIELD, fieldbackground=FIELD, foreground=TEXT, rowheight=32)
+        style.configure("Treeview.Heading", background=PANEL, foreground=MUTED)
+        style.configure("TProgressbar", background=ACCENT, troughcolor=PANEL, borderwidth=0)
+        self.window.option_add("*TCombobox*Listbox.background", FIELD)
+        self.window.option_add("*TCombobox*Listbox.foreground", TEXT)
+
+    def _build(self):
+        outer = ttk.Frame(self.window, padding=24)
+        outer.pack(fill="both", expand=True)
+        header = ttk.Frame(outer)
+        header.pack(fill="x")
+        ttk.Label(header, text="K230 Bench", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="原生桌面客户端  /  本地任务引擎", style="Muted.TLabel").pack(side="left", padx=20)
+        ttk.Button(header, text="项目与引擎设置", command=self.settings).pack(side="right")
+        self.location = ttk.Label(outer, style="Muted.TLabel")
+        self.location.pack(fill="x", pady=(8, 16))
+        self.notebook = ttk.Notebook(outer)
+        self.notebook.pack(fill="both", expand=True)
+        bench, prepare, reports = [ttk.Frame(self.notebook, padding=18) for _ in range(3)]
+        for frame, title in ((bench, "评测"), (prepare, "模型准备"), (reports, "结果报告")):
+            self.notebook.add(frame, text=title)
+        self._combo(bench, "config", "实验配置", 0)
+        self.fields["config"].bind("<<ComboboxSelected>>", lambda _: self.describe_config())
+        self._combo(bench, "model", "K230模型", 1)
+        self._combo(bench, "port", "串口（留空自动发现）", 2)
+        self.description = ttk.Label(bench, style="Muted.TLabel", wraplength=1000)
+        self.description.grid(row=3, column=0, columnspan=2, sticky="w", pady=10)
+        self.ack = tk.BooleanVar()
+        ttk.Checkbutton(bench, text="允许中断板端当前程序，以执行预检或评测", variable=self.ack).grid(row=4, column=0, columnspan=2, sticky="w", pady=8)
+        row = ttk.Frame(bench)
+        row.grid(row=5, column=0, columnspan=2, sticky="w", pady=8)
+        for action, text in (("doctor", "环境检查"), ("local_check", "本地预检"), ("board_check", "板端预检"), ("benchmark", "开始完整评测"), ("example", "无板卡示例")):
+            self._button(row, text, action, action == "benchmark")
+        ttk.Label(bench, text="无板卡示例（Ctrl+R）：运行3张钢球图的ONNX推理，对比历史板端结果；不代表本次实机测试。", style="Muted.TLabel", wraplength=1000).grid(row=6, column=0, columnspan=2, sticky="w", pady=12)
+        bench.columnconfigure(1, weight=1)
+        self._combo(prepare, "checkpoint", "可信PT权重", 0)
+        self._combo(prepare, "sample", "导出验证图片", 1)
+        ttk.Label(prepare, text="输入尺寸").grid(row=2, column=0, sticky="w", padx=(0, 18), pady=8)
+        self.size = ttk.Entry(prepare, width=16)
+        self.size.insert(0, "320")
+        self.size.grid(row=2, column=1, sticky="w")
+        self.trusted = tk.BooleanVar()
+        ttk.Checkbutton(prepare, text="确认PT来源可信，允许加载权重中的Python对象", variable=self.trusted).grid(row=3, column=0, columnspan=2, sticky="w", pady=8)
+        row = ttk.Frame(prepare)
+        row.grid(row=4, column=0, columnspan=2, sticky="w", pady=6)
+        self._button(row, "导出并验证ONNX", "export", True)
+        self._combo(prepare, "onnx", "编译输入ONNX", 5)
+        row = ttk.Frame(prepare)
+        row.grid(row=6, column=0, columnspan=2, sticky="w", pady=8)
+        self._button(row, "使用所选实验配置编译kmodel", "compile", True)
+        ttk.Label(prepare, text="编译使用“评测”页选定配置的训练校准集、类别和输入尺寸。空白ONNX表示使用配置原模型。\n导出和编译产物分别保存到独立目录，成功后自动选入界面。", style="Muted.TLabel", wraplength=1000).grid(row=7, column=0, columnspan=2, sticky="w", pady=12)
+        prepare.columnconfigure(1, weight=1)
+        self.history = ttk.Treeview(reports, columns=("name", "samples", "map", "status"), show="headings", selectmode="browse", height=7)
+        for key, title, width in (("name", "实验", 420), ("samples", "板端 / 参考", 120), ("map", "板端mAP50", 120), ("status", "状态", 120)):
+            self.history.heading(key, text=title)
+            self.history.column(key, width=width)
+        self.history.pack(fill="both", expand=True)
+        self.history.bind("<Double-1>", lambda _: self.show_report())
+        row = ttk.Frame(reports)
+        row.pack(fill="x", pady=10)
+        for text, command in (("查看指标", self.show_report), ("导出HTML报告", self.export_report), ("打开结果目录", self.open_results), ("刷新", self.refresh)):
+            ttk.Button(row, text=text, command=command).pack(side="left", padx=(0, 10))
+        ttk.Label(reports, text="指标在原生窗口内展示；HTML仅在主动导出时保存，不会打开浏览器。", style="Muted.TLabel").pack(anchor="w")
+        self.status = ttk.Label(outer, text="准备就绪", style="Muted.TLabel")
+        self.status.pack(fill="x", pady=(14, 6))
+        self.progress = ttk.Progressbar(outer, mode="indeterminate")
+        self.progress.pack(fill="x", pady=(0, 8))
+        log_frame = ttk.Frame(outer)
+        log_frame.pack(fill="both", expand=True)
+        self.log = tk.Text(log_frame, height=11, background="#080f18", foreground=TEXT, insertbackground=TEXT,
+                           font=("Consolas", 10), relief="flat", wrap="word", padx=14, pady=12, state="disabled")
+        scrollbar = ttk.Scrollbar(log_frame, command=self.log.yview)
+        self.log.configure(yscrollcommand=scrollbar.set)
+        self.log.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+    def _combo(self, parent, key, label, row):
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 18), pady=8)
+        combo = ttk.Combobox(parent, state="readonly")
+        combo.grid(row=row, column=1, sticky="ew", pady=8)
+        self.fields[key] = combo
+
+    def _button(self, parent, text, action, accent=False):
+        button = ttk.Button(parent, text=text, command=lambda: self.start(action), style="Accent.TButton" if accent else "TButton")
+        button.pack(side="left", padx=(0, 8))
+        self.actions.append(button)
+
+    def refresh(self):
+        try:
+            self.catalog = self.backend.catalog()
+            lists = {"config": [c["path"] for c in self.catalog["configs"]], "model": self.catalog["models"],
+                     "checkpoint": self.catalog["checkpoints"], "sample": self.catalog["images"],
+                     "onnx": [""] + self.catalog["onnx_models"], "port": [""] + [p["port"] for p in self.catalog["ports"]]}
+            for key, values in lists.items():
+                field = self.fields[key]
+                old = field.get()
+                field["values"] = values
+                if old not in values:
+                    default = "experiments/steel_ball_mini.json" if key == "config" else values[0] if values else ""
+                    field.set(default if default in values else values[0] if values else "")
+            self.describe_config()
+            self.location.configure(text=f"项目：{self.project}    引擎：{self.engine}")
+            self.reports = self.backend.history()
+            self.history.delete(*self.history.get_children())
+            for index, report in enumerate(self.reports):
+                integrity = report["integrity"]
+                metric = report["accuracy"].get("board_int8", {}).get("map50")
+                self.history.insert("", "end", iid=str(index), values=(report["name"],
+                    f"{integrity.get('board_samples', '—')} / {integrity.get('reference_samples', '—')}",
+                    f"{metric:.2%}" if isinstance(metric, (int, float)) else "—", report["status"]))
+        except Exception as exc:
+            messagebox.showerror("无法读取项目", str(exc), parent=self.window)
+
+    def describe_config(self):
+        config = next((c for c in self.catalog.get("configs", []) if c["path"] == self.fields["config"].get()), None)
+        if config:
+            self.description.configure(text=f"{config['samples']}张 · {', '.join(config['classes'])} · {config['preprocess'].get('color')} / {config['preprocess'].get('letterbox_alignment')}\n校准集：{config['calibration_dir'] or '未设置'}（{config['calibration_count']}张）")
+            if config["name"] == "steel-ball-mini":
+                self.fields["model"].set("examples/steel_ball/mini/models/steel_ball.kmodel")
+
+    def start(self, action):
+        payload = {key: field.get() for key, field in self.fields.items()}
+        payload.update(action=action, ack_interrupt=self.ack.get(), ack_trusted_pt=self.trusted.get())
+        try:
+            if action == "export":
+                payload["size"] = int(self.size.get())
+            job = self.backend.start(payload)
+            self.last_job, self.last_status = job["id"], "running"
+            self.status.configure(text=f"运行中 · {action} · {job['id']}")
+            self.progress.start(12)
+            for button in self.actions:
+                button.state(["disabled"])
+        except Exception as exc:
+            messagebox.showerror("任务未启动", str(exc), parent=self.window)
+
+    def poll(self):
+        try:
+            job = self.backend.snapshot()["job"]
+            if job:
+                state = job["status"]
+                pipeline = job.get("pipeline", {})
+                self.status.configure(text=f"{ {'running':'运行中','ok':'已完成','failed':'失败'}.get(state,state)} · {job['action']} · {pipeline.get('stage', str(job['step']) + '/' + str(job['steps']))} · {job['id']}")
+                text = job.get("log", "正在启动…")
+                if job.get("error"):
+                    text += "\n" + job["error"]
+                if text != getattr(self, "last_log", None):
+                    bottom = self.log.yview()[1] > .95
+                    self.log.configure(state="normal")
+                    self.log.delete("1.0", "end")
+                    self.log.insert("end", text)
+                    self.log.configure(state="disabled")
+                    if bottom:
+                        self.log.see("end")
+                    self.last_log = text
+                if self.last_status == "running" and state != "running":
+                    self.progress.stop()
+                    for button in self.actions:
+                        button.state(["!disabled"])
+                    self.refresh()
+                    if state == "ok":
+                        if job["action"] == "export":
+                            artifact = next((p for p in job.get("artifacts", []) if p.endswith(".onnx")), None)
+                            if artifact:
+                                self.fields["onnx"].set(artifact)
+                        if job["action"] == "compile":
+                            if job.get("generated_config"):
+                                self.fields["config"].set(job["generated_config"])
+                                self.describe_config()
+                            artifact = next((p for p in job.get("artifacts", []) if p.endswith(".kmodel")), None)
+                            if artifact:
+                                self.fields["model"].set(artifact)
+                self.last_status = state
+        except Exception as exc:
+            self.status.configure(text=f"状态读取失败：{exc}")
+        finally:
+            self.window.after(600, self.poll)
+
+    def _selected_report(self):
+        selected = self.history.selection()
+        if not selected:
+            raise ValueError("请先选择一条报告")
+        return self.reports[int(selected[0])]
+
+    def show_report(self):
+        try:
+            report = self._selected_report()
+            data = read_report(self.project, report["directory"])
+        except Exception as exc:
+            return messagebox.showinfo("选择报告", str(exc), parent=self.window)
+        popup = tk.Toplevel(self.window)
+        popup.title("评测指标 · " + report["name"])
+        popup.geometry("940x620")
+        popup.configure(background=BG)
+        ttk.Label(popup, text=report["name"], style="Title.TLabel").pack(anchor="w", padx=22, pady=18)
+        tree = ttk.Treeview(popup, columns=("value",), show="tree headings")
+        tree.heading("#0", text="指标")
+        tree.heading("value", text="数值")
+        tree.column("#0", width=450)
+        tree.column("value", width=350)
+        tree.pack(fill="both", expand=True, padx=22, pady=(0, 20))
+        def insert(parent, values):
+            for key, value in values.items():
+                if isinstance(value, dict):
+                    node = tree.insert(parent, "end", text=key, open=True)
+                    insert(node, value)
+                elif not isinstance(value, list):
+                    tree.insert(parent, "end", text=key, values=(f"{value:.6f}" if isinstance(value, float) else str(value),))
+        insert("", {"完整性": data.get("integrity", {}), "精度": data.get("accuracy", {}), "延迟（ms）": data.get("latency", {}),
+                    "预处理": data.get("preprocess", {}), "系统": data.get("system", {})})
+
+    def export_report(self):
+        try:
+            report = self._selected_report()
+            read_report(self.project, report["directory"])
+            path = filedialog.asksaveasfilename(parent=self.window, defaultextension=".html", initialfile="report.html", filetypes=[("HTML报告", "*.html")])
+            if path:
+                shutil.copy2(self.project / report["report"], path)
+        except Exception as exc:
+            messagebox.showerror("导出失败", str(exc), parent=self.window)
+
+    def open_results(self):
+        try:
+            report = self._selected_report()
+            read_report(self.project, report["directory"])
+            if os.name == "nt":
+                os.startfile(self.project / report["directory"])
+        except Exception as exc:
+            messagebox.showerror("无法打开目录", str(exc), parent=self.window)
+
+    def settings(self):
+        if self.backend.job and self.backend.job["status"] == "running":
+            return messagebox.showinfo("任务运行中", "请等待当前任务完成后更换项目或引擎", parent=self.window)
+        folder = filedialog.askdirectory(parent=self.window, title="选择包含experiments和device的项目目录", initialdir=self.project)
+        if not folder:
+            return
+        project = Path(folder).resolve()
+        if not (project / "experiments").is_dir() or not (project / "device/canmv").is_dir():
+            return messagebox.showerror("无效项目", "需要完整kbench项目目录", parent=self.window)
+        engine = filedialog.askopenfilename(parent=self.window, title="选择已安装评测依赖的python.exe", initialdir=Path(self.engine).parent, filetypes=[("Python", "python.exe"), ("所有文件", "*")])
+        if not engine:
+            return
+        self.project, self.engine = project, str(Path(engine).resolve())
+        self.backend = Dashboard(project, self.engine)
+        self.last_status = None
+        self.refresh()
+        (project / ".kbench-desktop.json").write_text(json.dumps({"python": self.engine}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def close(self):
+        if self.backend.job and self.backend.job["status"] == "running":
+            messagebox.showinfo("任务运行中", "请等待任务结束后关闭客户端，避免中断部署或编译。", parent=self.window)
+            return
+        self.window.destroy()
+
+
+def launch(project, python=None):
+    root = Path(project).resolve()
+    saved = root / ".kbench-desktop.json"
+    if not python and saved.is_file():
+        try:
+            python = json.loads(saved.read_text(encoding="utf-8")).get("python")
+        except (OSError, ValueError):
+            pass
+    if not python:
+        python = sys.executable if not getattr(sys, "frozen", False) else shutil.which("python")
+    window = tk.Tk()
+    if not (root / "experiments").is_dir():
+        folder = filedialog.askdirectory(parent=window, title="选择kbench项目目录")
+        if not folder:
+            window.destroy()
+            return
+        root = Path(folder).resolve()
+    if not python or not Path(python).is_file():
+        python = filedialog.askopenfilename(parent=window, title="选择评测环境中的python.exe", filetypes=[("Python", "python.exe")])
+        if not python:
+            window.destroy()
+            return
+    Desktop(window, root, python)
+    window.mainloop()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    fallback = Path.cwd()
+    if getattr(sys, "frozen", False):
+        candidates = [fallback, *list(Path(sys.executable).resolve().parents)[:4]]
+        fallback = next((p for p in candidates if (p / "experiments").is_dir() and (p / "device/canmv").is_dir()), fallback)
+    parser.add_argument("--project", default=str(fallback))
+    parser.add_argument("--python", help="Python engine with kbench dependencies installed")
+    args = parser.parse_args()
+    launch(args.project, args.python)
+
+
+if __name__ == "__main__":
+    main()
