@@ -30,6 +30,8 @@ ONNX/TFLite + 数据集 + 实验配置
 
 新电脑/新板卡接入、3张钢球真实样例以及PT导出命令见[逐步复现说明](docs/fresh_setup.md)。量化工作的下一阶段见[量化对比计划](docs/quantization_plan.md)。
 
+精度诊断已发现：所测固件PNG读图输出存在RGB565位截断特征，PC RGB888与板端“转RGB888”并非相同输入。相同板端张量下，3张图的模拟器和KPU原始输出完全一致。详见[100张初步诊断](docs/accuracy_diagnosis.md)及[实机逐阶段对照](docs/stage_diagnosis.md)。当前精度差距不能全部称为量化损失。
+
 首次使用请先阅读[支持范围、已知限制与第三方说明](docs/release_scope.md)。本项目是早期版本，当前实机自动化仅验证了Windows与指定韦东山CanMV固件。历史验收的[示例报告](examples/steel_ball/report.html)和[结构化结果](examples/steel_ball/run_manifest.json)可用于查看输出；HTML下载后用浏览器打开。
 
 建议使用Python 3.10或更高版本：

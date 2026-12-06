@@ -11,7 +11,7 @@ from kbench.config import load_config
 from kbench.converter.nncase import IMAGE_SUFFIXES, read_image_rgb, sha256_file
 from kbench.evaluate import read_jsonl
 from kbench.metrics.detection import evaluate_detection, load_yolo_labels
-from kbench.vision.preprocess import letterbox_rgb
+from kbench.vision.preprocess import letterbox_rgb, truncate_rgb565
 from kbench.vision.yolov8 import decode_yolov8_detection
 
 
@@ -31,6 +31,15 @@ def load_predictions(path, expected):
     return {e["id"]: e["boxes"] for e in samples}, events
 
 
+def validate_resume_inputs(previous, current, rows):
+    for key in ("samples", "inputs", "config_sha256", "onnx_sha256", "kmodel_sha256", "board_jsonl_sha256", "reference_jsonl_sha256", "simulation_input"):
+        if previous.get(key) != current[key]:
+            raise ValueError(f"Cannot resume: changed {key}")
+    ids = [row["id"] for row in rows]
+    if len(set(ids)) != len(ids) or not set(ids).issubset(current["inputs"]):
+        raise ValueError("Cannot resume: invalid captured sample IDs")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config")
@@ -39,11 +48,17 @@ def main():
     parser.add_argument("--model", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--simulate", action="store_true")
+    parser.add_argument("--rgb565", action="store_true", help="truncate source RGB channels to 5/6/5 bits before resize")
+    parser.add_argument("--resume", action="store_true", help="continue a stopped simulation after validating all input hashes")
+    parser.add_argument("--allow-unversioned-resume", action="store_true", help="explicitly accept legacy partial rows without recorded environment versions")
     args = parser.parse_args()
     config = load_config(args.config)
     root = config.source_path.parent.parent
     output = Path(args.output)
-    output.mkdir(parents=True, exist_ok=False)
+    if args.resume and not args.simulate:
+        parser.error("--resume requires --simulate")
+    if not args.resume:
+        output.mkdir(parents=True, exist_ok=False)
     images = sorted(p for p in (root / config.runtime.input).iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)[:config.runtime.repeat]
     targets, inputs = {}, {}
     for path in images:
@@ -66,6 +81,7 @@ def main():
         return evaluate_detection(predictions, targets, len(config.model.class_names), config.metrics.get("report_confidence_threshold", 0.25))
 
     result = {"status": "rounding_complete", "samples": len(images), "inputs": inputs,
+              "simulation_input": "rgb565_truncated" if args.rgb565 else "rgb888",
               "config_sha256": sha256_file(config.source_path),
               "onnx_sha256": sha256_file(root / config.model.source),
               "kmodel_sha256": sha256_file(Path(args.model)),
@@ -80,6 +96,22 @@ def main():
         for name, item in result["metrics"].items():
             print(f"{name}: mAP50={item['map50']:.6f}, mAP50-95={item['map50_95']:.6f}", flush=True)
 
+    resumed = []
+    if args.resume:
+        previous = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+        resumed = [json.loads(line) for line in (output / "paired_predictions.jsonl").read_text(encoding="utf-8").splitlines()]
+        validate_resume_inputs(previous, result, resumed)
+        expected_versions = {p: importlib.metadata.version(p) for p in ("nncase", "onnxruntime", "numpy")}
+        if previous.get("simulation_versions") != expected_versions:
+            if previous.get("simulation_versions") is None and args.allow_unversioned_resume:
+                result["resume_warning"] = "Legacy partial rows have no recorded environment versions; current versions describe resumed rows only."
+            else:
+                raise ValueError("Cannot resume: environment versions missing or changed")
+        elif previous.get("resume_warning"):
+            result["resume_warning"] = previous["resume_warning"]
+    if args.simulate:
+        result["status"] = "simulation_running"
+        result["simulation_versions"] = {p: importlib.metadata.version(p) for p in ("nncase", "onnxruntime", "numpy")}
     save()
     if not args.simulate:
         return
@@ -92,10 +124,16 @@ def main():
         if list(simulator.get_input_shape(0)) != list(config.model.input_shape):
             raise ValueError("Simulator input shape mismatch")
         session = ort.InferenceSession(str(root / config.model.source), providers=["CPUExecutionProvider"])
-        fp32, quantized, raw_errors = {}, {}, []
-        with (output / "paired_predictions.jsonl").open("w", encoding="utf-8") as stream:
+        fp32 = {row["id"]: row["fp32"] for row in resumed}
+        quantized = {row["id"]: row["kmodel"] for row in resumed}
+        raw_errors = [row["errors"] for row in resumed]
+        with (output / "paired_predictions.jsonl").open("a" if args.resume else "w", encoding="utf-8") as stream:
             for index, path in enumerate(images, 1):
+                if path.name in fp32:
+                    continue
                 rgb = read_image_rgb(path)
+                if args.rgb565:
+                    rgb = truncate_rgb565(rgb)
                 padded, transform = letterbox_rgb(rgb, tuple(config.model.input_shape[2:]), config.preprocess["padding_value"], config.preprocess["letterbox_alignment"])
                 uint8 = np.ascontiguousarray(padded.transpose(2, 0, 1)[None], dtype=np.uint8)
                 float32 = uint8.astype(np.float32) / 255.0

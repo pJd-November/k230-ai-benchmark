@@ -10,6 +10,17 @@ import numpy as np
 LETTERBOX_ALIGNMENTS = {"center", "top_left"}
 
 
+def truncate_rgb565(image: np.ndarray) -> np.ndarray:
+    """Diagnostic emulation of the observed CanMV decoded RGB888 values.
+
+    Zero-fill the RGB565 low bits before resize. This is not bit replication
+    and is not applied to normal reference/calibration inputs automatically.
+    """
+    if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError("Expected uint8 RGB HWC image")
+    return image & np.array([248, 252, 248], dtype=np.uint8)
+
+
 @dataclass(frozen=True)
 class LetterboxTransform:
     original_width: int
