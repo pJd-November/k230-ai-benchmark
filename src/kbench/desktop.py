@@ -81,6 +81,7 @@ class Desktop:
         ttk.Label(header, text="K230 Bench", style="Title.TLabel").pack(side="left")
         ttk.Label(header, text="原生桌面客户端  /  本地任务引擎", style="Muted.TLabel").pack(side="left", padx=20)
         ttk.Button(header, text="项目与引擎设置", command=self.settings).pack(side="right")
+        ttk.Button(header, text="新建项目向导", command=self.project_wizard).pack(side="right", padx=10)
         self.location = ttk.Label(outer, style="Muted.TLabel")
         self.location.pack(fill="x", pady=(8, 16))
         self.notebook = ttk.Notebook(outer)
@@ -98,7 +99,7 @@ class Desktop:
         ttk.Checkbutton(bench, text="允许中断板端当前程序，以执行预检或评测", variable=self.ack).grid(row=4, column=0, columnspan=2, sticky="w", pady=8)
         row = ttk.Frame(bench)
         row.grid(row=5, column=0, columnspan=2, sticky="w", pady=8)
-        for action, text in (("doctor", "环境检查"), ("local_check", "本地预检"), ("board_check", "板端预检"), ("benchmark", "开始完整评测"), ("example", "无板卡示例")):
+        for action, text in (("engine_check", "引擎体检"), ("local_check", "本地预检"), ("board_check", "板端预检"), ("benchmark", "开始完整评测"), ("example", "无板卡示例")):
             self._button(row, text, action, action == "benchmark")
         ttk.Label(bench, text="无板卡示例（Ctrl+R）：运行3张钢球图的ONNX推理，对比历史板端结果；不代表本次实机测试。", style="Muted.TLabel", wraplength=1000).grid(row=6, column=0, columnspan=2, sticky="w", pady=12)
         bench.columnconfigure(1, weight=1)
@@ -187,9 +188,10 @@ class Desktop:
             if config["name"] == "steel-ball-mini":
                 self.fields["model"].set("examples/steel_ball/mini/models/steel_ball.kmodel")
 
-    def start(self, action):
+    def start(self, action, extra=None):
         payload = {key: field.get() for key, field in self.fields.items()}
         payload.update(action=action, ack_interrupt=self.ack.get(), ack_trusted_pt=self.trusted.get())
+        payload.update(extra or {})
         try:
             if action == "export":
                 payload["size"] = int(self.size.get())
@@ -227,6 +229,18 @@ class Desktop:
                         button.state(["!disabled"])
                     self.refresh()
                     if state == "ok":
+                        if job.get("workspace_result"):
+                            result = job["workspace_result"]
+                            self.fields["config"].set(result["config"])
+                            self.describe_config()
+                            for key in ("model", "checkpoint", "sample"):
+                                if result.get(key):
+                                    self.fields[key].set(result[key])
+                            self.size.delete(0, "end")
+                            self.size.insert(0, str(result["size"]))
+                            self.status.configure(text=f"项目已创建 · {result['images']}张图 · {result['next_step']}")
+                        if job.get("engine_report"):
+                            self.show_engine_report(job["engine_report"])
                         if job["action"] == "export":
                             artifact = next((p for p in job.get("artifacts", []) if p.endswith(".onnx")), None)
                             if artifact:
@@ -319,6 +333,73 @@ class Desktop:
             messagebox.showinfo("任务运行中", "请等待任务结束后关闭客户端，避免中断部署或编译。", parent=self.window)
             return
         self.window.destroy()
+
+    def project_wizard(self):
+        if self.backend.job and self.backend.job["status"] == "running":
+            return messagebox.showinfo("任务运行中", "请等待当前任务完成", parent=self.window)
+        popup = tk.Toplevel(self.window)
+        popup.title("新建YOLO项目 · 韦东山K230 / CanMV 2.9.0")
+        popup.configure(background=BG)
+        popup.transient(self.window)
+        popup.grab_set()
+        form = ttk.Frame(popup, padding=22)
+        form.pack(fill="both", expand=True)
+        ttk.Label(form, text="选择模型和数据，自动生成项目配置", font=("Microsoft YaHei UI", 15, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 14))
+        fields = {}
+        specs = [("name", "项目名称", None), ("model", "模型（PT / ONNX）", "model"),
+                 ("images", "验证图片目录", "dir"), ("labels", "YOLO标签目录", "dir"),
+                 ("calibration", "训练校准图（可选）", "dir"), ("kmodel", "现有kmodel（可选）", "kmodel"),
+                 ("classes", "类别，按ID顺序用逗号分隔", None), ("size", "输入尺寸（32的倍数）", None)]
+        for row, (key, label, kind) in enumerate(specs, 1):
+            ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=7)
+            entry = ttk.Entry(form, width=58)
+            entry.grid(row=row, column=1, sticky="ew", pady=7)
+            fields[key] = entry
+            if kind:
+                def choose(key=key, kind=kind):
+                    if kind == "dir":
+                        selected = filedialog.askdirectory(parent=popup)
+                    else:
+                        types = [("模型", "*.pt *.onnx")] if kind == "model" else [("K230模型", "*.kmodel")]
+                        selected = filedialog.askopenfilename(parent=popup, filetypes=types)
+                    if selected:
+                        fields[key].delete(0, "end")
+                        fields[key].insert(0, selected)
+                ttk.Button(form, text="选择", command=choose).grid(row=row, column=2, padx=(10, 0))
+        fields["size"].insert(0, "320")
+        ttk.Label(form, text="当前支持固定输入的标准YOLO检测模型。图片需同尺寸；每张图对应同名txt，无目标图使用空txt。\n文件会复制到当前工作站，原始文件保留。PT只复制、不加载；后续导出需单独确认可信。\n未提供校准集时可使用已有ONNX+kmodel评测，但不能编译新模型。", style="Muted.TLabel", wraplength=740).grid(row=9, column=0, columnspan=3, sticky="w", pady=14)
+        def create():
+            try:
+                data = {key: entry.get().strip() for key, entry in fields.items()}
+                data["classes"] = [name.strip() for name in data["classes"].replace("，", ",").split(",") if name.strip()]
+                data["size"] = int(data["size"])
+                if not data["name"] or not data["classes"]:
+                    raise ValueError("请填写项目名称和类别")
+            except ValueError as exc:
+                return messagebox.showerror("参数不完整", str(exc), parent=popup)
+            popup.destroy()
+            self.start("new_project", {"workspace": data})
+        ttk.Button(form, text="校验数据并创建项目", style="Accent.TButton", command=create).grid(row=10, column=0, columnspan=3, sticky="e")
+
+    def show_engine_report(self, report):
+        popup = tk.Toplevel(self.window)
+        popup.title("引擎体检 · 实际导入与运行检查")
+        popup.geometry("900x620")
+        popup.configure(background=BG)
+        ttk.Label(popup, text=report["python"], wraplength=850).pack(anchor="w", padx=20, pady=14)
+        tree = ttk.Treeview(popup, columns=("version", "status", "match"), show="headings", height=9)
+        for key, title in (("#0", "依赖"), ("version", "当前版本"), ("status", "实际检查"), ("match", "与已验版本一致")):
+            tree.heading(key, text=title)
+        tree["show"] = "tree headings"
+        for item in report["checks"]:
+            tree.insert("", "end", text=item["name"], values=(item["installed"] or "未安装", item["status"], "是" if item["version_match"] else "否"))
+        tree.pack(fill="x", padx=20)
+        details = tk.Text(popup, background=FIELD, foreground=TEXT, wrap="word", height=10)
+        summary = "\n".join(f"{key}：{'检查通过' if value else '缺依赖或初始化失败'}" for key, value in report["capabilities"].items())
+        errors = "\n\n".join(f"{r['name']}（已验版本 {r['validated_version']}）：{r['detail']}" for r in report["checks"] if r["status"] != "ready" or not r["version_match"])
+        details.insert("end", summary + "\n\n" + (errors or "依赖与已验版本一致，最小运行检查通过。") + "\n\n准备方式见项目docs/windows_e_drive_toolchain.md。不会自动修改现有环境。")
+        details.configure(state="disabled")
+        details.pack(fill="both", expand=True, padx=20, pady=14)
 
 
 def launch(project, python=None):

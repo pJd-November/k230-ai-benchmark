@@ -32,3 +32,14 @@ def test_frozen_private_environment_not_passed_to_engine(monkeypatch):
     assert "_PYI_APPLICATION_HOME_DIR" not in env
     assert "_MEIPASS2" not in env
     assert env["PYTHONIOENCODING"] == "utf-8"
+
+
+def test_engine_paths_do_not_require_conda_activation(tmp_path, monkeypatch):
+    monkeypatch.delenv('YOLO_CONFIG_DIR', raising=False)
+    monkeypatch.delenv('NNCASE_PLUGIN_PATH', raising=False)
+    prefix = tmp_path / 'engine'
+    (prefix / 'Lib/site-packages/nncase/modules').mkdir(parents=True)
+    root = tmp_path / 'station'
+    env = Dashboard._environment(root, prefix / 'python.exe')
+    assert env['YOLO_CONFIG_DIR'].startswith(str(root))
+    assert env['NNCASE_PLUGIN_PATH'] == str(prefix / 'Lib/site-packages/nncase/modules')

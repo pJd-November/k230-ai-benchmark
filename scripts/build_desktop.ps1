@@ -17,6 +17,7 @@ try {
         scripts/desktop_entry.py
     if ($LASTEXITCODE -ne 0) { throw "Desktop build failed" }
     Copy-Item -LiteralPath (Join-Path $projectRoot "LICENSE") -Destination (Join-Path $projectRoot "dist\K230BenchDesktop\LICENSE.txt")
+    Copy-Item -LiteralPath (Join-Path $projectRoot "assets\desktop\README.txt") -Destination (Join-Path $projectRoot "dist\K230BenchDesktop\README.txt")
     if (Test-Path -LiteralPath "$engineBase\LICENSE.txt") {
         Copy-Item -LiteralPath "$engineBase\LICENSE.txt" -Destination (Join-Path $projectRoot "dist\K230BenchDesktop\PYTHON-LICENSE.txt")
     }

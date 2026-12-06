@@ -75,6 +75,14 @@ class Dashboard:
     def plan(self, action, config_value, model_value, port, job_dir, payload=None):
         payload = payload or {}
         prefix = [self.python_executable, "-u", "-B", "-m", "kbench"]
+        if action == "engine_check":
+            return [prefix[:4] + ["kbench.engine_probe", "--output", str(job_dir / "engine_report.json")]]
+        if action == "new_project":
+            if not isinstance(payload.get("workspace"), dict):
+                raise ValueError("缺少项目向导参数")
+            return [prefix[:4] + ["kbench.workspace", "--project", str(self.root),
+                                 "--request", str(job_dir / "workspace_request.json"),
+                                 "--output", str(job_dir / "workspace_result.json")]]
         if action == "export":
             source = project_file(self.root, payload.get("checkpoint"), ".pt")
             sample_value = payload.get("sample")
@@ -145,6 +153,8 @@ class Dashboard:
             job_dir = self.root / "runs" / "gui_jobs" / job_id
             commands = self.plan(action, payload.get("config"), payload.get("model"), payload.get("port"), job_dir, payload)
             job_dir.mkdir(parents=True)
+            if action == "new_project":
+                (job_dir / "workspace_request.json").write_text(json.dumps(payload["workspace"], ensure_ascii=False), encoding="utf-8")
             self.job = {"id": job_id, "action": action, "status": "running", "step": 0,
                         "steps": len(commands), "started_utc": datetime.now(timezone.utc).isoformat(),
                         "directory": job_dir.relative_to(self.root).as_posix(),
@@ -176,7 +186,7 @@ class Dashboard:
                         process = subprocess.Popen(command, cwd=self.root, stdout=subprocess.PIPE,
                                                stderr=subprocess.STDOUT, text=True,
                                                encoding="utf-8", errors="replace",
-                                               env=self._environment(),
+                                               env=self._environment(self.root, self.python_executable),
                                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     finally:
                         if frozen_windows:
@@ -195,6 +205,10 @@ class Dashboard:
                 config_copy = self.root / "experiments" / ("gui_" + job_dir.name + ".json")
                 if config_copy.is_file():
                     self.job["generated_config"] = config_copy.relative_to(self.root).as_posix()
+                for name in ("workspace_result", "engine_report"):
+                    result_path = job_dir / (name + ".json")
+                    if result_path.is_file():
+                        self.job[name] = json.loads(result_path.read_text(encoding="utf-8"))
                 self._save()
         except Exception as exc:
             with self.lock:
@@ -202,10 +216,22 @@ class Dashboard:
                 self._save()
 
     @staticmethod
-    def _environment():
+    def _environment(root=None, engine=None):
         import os
         env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI_") and k != "_MEIPASS2"}
-        return {**env, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+        env.update(PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        if root is not None:
+            cache = Path(root) / "work/runtime/ultralytics"
+            cache.mkdir(parents=True, exist_ok=True)
+            env.setdefault("YOLO_CONFIG_DIR", str(cache))
+        if engine is not None:
+            for prefix in (Path(engine).parent, Path(engine).parent.parent):
+                plugins = prefix / "Lib/site-packages/nncase/modules"
+                if plugins.is_dir():
+                    env.setdefault("NNCASE_PLUGIN_PATH", str(plugins))
+                    env["PATH"] = str(prefix / "Library/bin") + os.pathsep + str(plugins.parent.parent) + os.pathsep + env.get("PATH", "")
+                    break
+        return env
 
     def snapshot(self):
         with self.lock:
