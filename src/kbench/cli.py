@@ -249,6 +249,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    preview = subparsers.add_parser("preview", help="receive RTSP or test video; optional PC ONNX detection, not KPU")
+    preview.add_argument("--source", required=True)
+    preview.add_argument("--output", required=True)
+    preview.add_argument("--mode", choices=["stream", "pc"], default="stream")
+    preview.add_argument("--config")
+    preview.add_argument("--confidence", type=float, default=.25)
+    preview.set_defaults(handler=command_preview)
+
     desktop = subparsers.add_parser("desktop", help="open the native desktop client (no browser)")
     desktop.add_argument("--project", default=".")
     desktop.add_argument("--python", help="external Python task engine")
@@ -338,6 +346,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--output", help="empty local output directory; defaults to runs/<run-id>")
     run.set_defaults(handler=command_run)
     return parser
+
+
+def command_preview(args):
+    from kbench.preview import run_preview
+    run_preview(args.source, Path(args.output), args.mode,
+                load_config(args.config) if args.config else None, args.confidence)
+    return 0
 
 
 def command_desktop(args):

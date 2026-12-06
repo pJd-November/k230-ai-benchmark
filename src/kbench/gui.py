@@ -75,6 +75,19 @@ class Dashboard:
     def plan(self, action, config_value, model_value, port, job_dir, payload=None):
         payload = payload or {}
         prefix = [self.python_executable, "-u", "-B", "-m", "kbench"]
+        if action == "preview":
+            from kbench.preview import validate_source
+            source = validate_source(payload.get("source"))
+            mode = payload.get("mode", "stream")
+            confidence = float(payload.get("confidence", .25))
+            if mode not in {"stream", "pc"} or not 0 <= confidence <= 1:
+                raise ValueError("预览模式或阈值无效")
+            command = prefix + ["preview", "--source", source, "--output", str(job_dir), "--mode", mode,
+                                "--confidence", str(confidence)]
+            if mode == "pc":
+                config = project_file(self.root, config_value, ".json")
+                command += ["--config", str(config)]
+            return [command]
         if action == "engine_check":
             return [prefix[:4] + ["kbench.engine_probe", "--output", str(job_dir / "engine_report.json")]]
         if action == "new_project":
@@ -167,6 +180,11 @@ class Dashboard:
     def _save(self):
         directory = self.root / self.job["directory"]
         (directory / "gui_job.json").write_text(json.dumps(self.job, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def stop_preview(self):
+        with self.lock:
+            if self.job and self.job["status"] == "running" and self.job["action"] == "preview":
+                (self.root / self.job["directory"] / "stop.request").touch()
 
     def _execute(self, commands, job_dir):
         try:
