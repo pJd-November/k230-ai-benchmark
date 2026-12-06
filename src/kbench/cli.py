@@ -249,6 +249,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    gui = subparsers.add_parser("gui", help="open the local graphical benchmark dashboard")
+    gui.add_argument("--project", default=".")
+    gui.add_argument("--port", type=int, default=8765)
+    gui.add_argument("--no-browser", action="store_true")
+    gui.set_defaults(handler=command_gui)
+
     export = subparsers.add_parser("export-onnx", help="export a trusted standard YOLO detection PT with real-image validation")
     export.add_argument("model")
     export.add_argument("--output", required=True)
@@ -327,6 +333,16 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--output", help="empty local output directory; defaults to runs/<run-id>")
     run.set_defaults(handler=command_run)
     return parser
+
+
+def command_gui(args):
+    from kbench.gui import serve
+    try:
+        serve(Path(args.project), args.port, not args.no_browser)
+    except OSError as exc:
+        print(f"GUI 启动失败：{exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def command_export(args):
