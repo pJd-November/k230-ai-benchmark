@@ -105,8 +105,8 @@ class WindowsCanMVMTP:
     def deploy(self, source: Path) -> dict[str, Any]:
         return self._invoke("Deploy", Source=str(source.resolve()))
 
-    def pull(self, remote_name: str, destination: Path) -> Path:
+    def pull(self, remote_name: str, destination: Path, filename: str = "results.jsonl") -> Path:
         result = self._invoke(
-            "Pull", RemoteName=remote_name, Destination=str(destination.resolve())
+            "Pull", RemoteName=remote_name, Destination=str(destination.resolve()), FileName=filename
         )
         return Path(str(result["path"])).resolve()

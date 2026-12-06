@@ -5,6 +5,7 @@ param(
     [string]$Source,
     [string]$RemoteName,
     [string]$Destination,
+    [string]$FileName = "results.jsonl",
     [int]$TimeoutSeconds = 180
 )
 
@@ -116,16 +117,17 @@ try {
     if ([string]::IsNullOrWhiteSpace($Destination)) { throw "MTP_DESTINATION_REQUIRED|Pull requires -Destination" }
     $remoteFolderItem = Find-Child $sdcard $RemoteName
     if ($null -eq $remoteFolderItem) { throw "MTP_REMOTE_NOT_FOUND|Remote folder does not exist" }
-    $resultItem = Find-Child $remoteFolderItem.GetFolder "results.jsonl"
+    if ($FileName -notmatch '^[A-Za-z0-9_-]+\.(jsonl|bin)$') { throw "MTP_UNSAFE_FILE_NAME|Unsupported pull filename" }
+    $resultItem = Find-Child $remoteFolderItem.GetFolder $FileName
     if ($null -eq $resultItem) { throw "MTP_RESULT_NOT_FOUND|Board results.jsonl does not exist" }
     $destinationPath = [IO.Path]::GetFullPath($Destination)
     [IO.Directory]::CreateDirectory($destinationPath) | Out-Null
-    $localResult = [IO.Path]::Combine($destinationPath, "results.jsonl")
+    $localResult = [IO.Path]::Combine($destinationPath, $FileName)
     if ([IO.File]::Exists($localResult)) { throw "MTP_LOCAL_RESULT_EXISTS|Refusing to overwrite $localResult" }
     $destinationFolder = $shell.Namespace($destinationPath)
     if ($null -eq $destinationFolder) { throw "MTP_DESTINATION_INVALID|Cannot open destination shell folder" }
     $remoteSize = [int64]$resultItem.ExtendedProperty("System.Size")
-    Write-Output "[mtp] pulling /sdcard/$RemoteName/results.jsonl"
+    Write-Output "[mtp] pulling /sdcard/$RemoteName/$FileName"
     $destinationFolder.CopyHere($resultItem, 20)
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {

@@ -42,4 +42,6 @@ python scripts/diagnose_accuracy.py experiments/steel_ball_yolov8_int8.json --bo
 
 ## 下一轮
 
+3张图的实机张量对照现已完成，见[第二轮诊断](stage_diagnosis.md)。发现读图RGB565位截断特征；同一板端输入下模拟器与KPU原始输出完全一致。该小样本结论不替代100张正式对比。
+
 先在少量固定图片上对照板端与PC实际预处理张量，并保存板端原始输出供同一PC后处理解码。这样可区分预处理和后处理影响。随后按quantization_plan.md比较校准集数量与种子；所有方案仍使用固定100张验证集，不改阈值来制造提升。
