@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 import secrets
 import subprocess
 import sys
@@ -42,24 +43,49 @@ class Dashboard:
                                 "input": config.runtime.input, "onnx": config.model.source,
                                 "classes": list(config.model.class_names),
                                 "preprocess": dict(config.preprocess),
+                                "calibration_dir": config.compile.calibration_dir,
+                                "calibration_count": config.compile.calibration_count,
                                 "runtime_version": config.compile.runtime_version})
             except (ValueError, OSError):
                 continue
-        models = []
+        files = {".kmodel": [], ".pt": [], ".onnx": []}
         for folder in ("models", "artifacts", "examples"):
-            for path in sorted((self.root / folder).rglob("*.kmodel")):
-                if path.resolve().is_relative_to(self.root):
-                    models.append(path.relative_to(self.root).as_posix())
+            for path in sorted((self.root / folder).rglob("*")):
+                if path.is_file() and path.suffix in files and path.resolve().is_relative_to(self.root):
+                    files[path.suffix].append(path.relative_to(self.root).as_posix())
+        images = []
+        for folder in ("examples", "datasets", "图片及标签"):
+            for path in sorted((self.root / folder).rglob("*")):
+                if len(images) >= 500:
+                    break
+                if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp"} and path.resolve().is_relative_to(self.root):
+                    images.append(path.relative_to(self.root).as_posix())
         try:
             from serial.tools import list_ports
             ports = [{"port": p.device, "description": p.description} for p in list_ports.comports()]
         except ImportError:
             ports = []
-        return {"configs": configs, "models": models, "ports": ports,
+        return {"configs": configs, "models": files[".kmodel"], "checkpoints": files[".pt"],
+                "onnx_models": files[".onnx"], "images": images, "ports": ports,
+                "capabilities": {name: importlib.util.find_spec(name) is not None
+                                 for name in ("torch", "ultralytics", "onnx", "onnxruntime", "nncase")},
                 "root": str(self.root), "token": self.token}
 
-    def plan(self, action, config_value, model_value, port, job_dir):
+    def plan(self, action, config_value, model_value, port, job_dir, payload=None):
+        payload = payload or {}
         prefix = [sys.executable, "-u", "-B", "-m", "kbench"]
+        if action == "export":
+            source = project_file(self.root, payload.get("checkpoint"), ".pt")
+            sample_value = payload.get("sample")
+            if not isinstance(sample_value, str) or Path(sample_value).suffix.lower() not in {".png", ".jpg", ".jpeg", ".bmp"}:
+                raise ValueError("请选择样例图片")
+            sample = project_file(self.root, sample_value, Path(sample_value).suffix)
+            size = payload.get("size", 320)
+            if isinstance(size, bool) or not isinstance(size, int) or size <= 0 or size % 32:
+                raise ValueError("输入尺寸必须是32的正整数倍")
+            destination = self.root / "artifacts" / "gui" / job_dir.name / "model.onnx"
+            return [prefix + ["export-onnx", str(source), "--sample", str(sample),
+                              "--size", str(size), "--output", str(destination)]]
         if action == "doctor":
             return [prefix + ["doctor"]]
         if action == "example":
@@ -70,12 +96,27 @@ class Dashboard:
             return [prefix + ["reference", config, "--output", reference],
                     prefix + ["evaluate", config, "--board-jsonl", str(board),
                               "--reference-jsonl", reference, "--output-dir", str(job_dir / "evaluation")]]
-        if action not in {"local_check", "board_check", "benchmark"}:
+        if action not in {"local_check", "board_check", "benchmark", "compile"}:
             raise ValueError("Unknown action")
         config = project_file(self.root, config_value, ".json")
         if config.parent != self.root / "experiments":
             raise ValueError("配置必须位于 experiments 目录")
-        load_config(config)
+        parsed_config = load_config(config)
+        if action == "compile":
+            if not parsed_config.compile.calibration_dir or parsed_config.compile.calibration_count <= 0:
+                raise ValueError("该配置没有训练集校准数据，不能编译。请选择含校准集的实验配置")
+            if parsed_config.compile.compiler_version != parsed_config.compile.runtime_version:
+                raise ValueError("编译器与runtime配置版本不一致")
+            if payload.get("onnx"):
+                project_file(self.root, payload["onnx"], ".onnx")
+            # Worker creates a validated configuration copy for an optional ONNX
+            # replacement. User configurations are never rewritten.
+            from kbench.gui_compile import validate_inputs
+            validate_inputs(self.root, config, payload.get("onnx"))
+            destination = self.root / "artifacts" / "gui" / job_dir.name
+            return [prefix[:4] + ["kbench.gui_compile", "--project", str(self.root),
+                                 "--config", str(config), "--output", str(destination),
+                                 *(["--onnx", payload["onnx"]] if payload.get("onnx") else [])]]
         model = project_file(self.root, model_value, ".kmodel")
         if port and (not isinstance(port, str) or len(port) > 100 or port.startswith("-")):
             raise ValueError("Invalid serial port")
@@ -92,6 +133,8 @@ class Dashboard:
         if not isinstance(payload, dict):
             raise ValueError("Expected JSON object")
         action = payload.get("action")
+        if action == "export" and payload.get("ack_trusted_pt") is not True:
+            raise ValueError("请先确认PT权重来源可信；加载权重可能执行其中的代码")
         if action in {"board_check", "benchmark"} and payload.get("ack_interrupt") is not True:
             raise ValueError("请先确认允许中断板端当前程序")
         with self.lock:
@@ -99,7 +142,7 @@ class Dashboard:
                 raise ValueError("已有任务正在运行，请等待完成")
             job_id = datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]
             job_dir = self.root / "runs" / "gui_jobs" / job_id
-            commands = self.plan(action, payload.get("config"), payload.get("model"), payload.get("port"), job_dir)
+            commands = self.plan(action, payload.get("config"), payload.get("model"), payload.get("port"), job_dir, payload)
             job_dir.mkdir(parents=True)
             self.job = {"id": job_id, "action": action, "status": "running", "step": 0,
                         "steps": len(commands), "started_utc": datetime.now(timezone.utc).isoformat(),
@@ -121,7 +164,7 @@ class Dashboard:
                     with self.lock:
                         self.job["step"] = step
                         self._save()
-                    log.write(f"[界面] 步骤 {step}/{len(commands)}: {command[5]}\n")
+                    log.write(f"[界面] 步骤 {step}/{len(commands)}: {command[4]} {command[5]}\n")
                     process = subprocess.Popen(command, cwd=self.root, stdout=subprocess.PIPE,
                                                stderr=subprocess.STDOUT, text=True,
                                                encoding="utf-8", errors="replace",
@@ -135,6 +178,11 @@ class Dashboard:
             with self.lock:
                 self.job.update(status="ok" if code == 0 else "failed", returncode=code,
                                 completed_utc=datetime.now(timezone.utc).isoformat())
+                artifact_dir = self.root / "artifacts" / "gui" / job_dir.name
+                self.job["artifacts"] = [p.relative_to(self.root).as_posix() for p in sorted(artifact_dir.glob("*")) if p.is_file()]
+                config_copy = self.root / "experiments" / ("gui_" + job_dir.name + ".json")
+                if config_copy.is_file():
+                    self.job["generated_config"] = config_copy.relative_to(self.root).as_posix()
                 self._save()
         except Exception as exc:
             with self.lock:
@@ -226,7 +274,7 @@ def make_server(root: Path, port=8765):
                         raise ValueError("Only generated run reports are accessible")
                     return self.send(200, path.read_bytes(), "text/html; charset=utf-8")
                 return self.send(404, {"error": "Not found"})
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, ImportError) as exc:
                 return self.send(400, {"error": str(exc)})
 
         def do_POST(self):
@@ -242,7 +290,7 @@ def make_server(root: Path, port=8765):
                     raise ValueError("Invalid request size")
                 payload = json.loads(self.rfile.read(length))
                 return self.send(202, app.start(payload))
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, ImportError) as exc:
                 return self.send(400, {"error": str(exc)})
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)

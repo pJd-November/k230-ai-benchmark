@@ -25,6 +25,21 @@
 <div id="alert" role="alert"></div>
 </section>
 <div class="right">
+<details class="card" id="preparation" open><summary style="cursor:pointer;font-weight:700">模型准备 · PT导出 / INT8编译</summary>
+<div class="prepgrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:22px;margin-top:14px">
+<div><label class="field" for="checkpoint">PT权重</label><select id="checkpoint"></select>
+<label class="field" for="sample">导出验证图片</label><select id="sample"></select>
+<label class="field" for="size">输入尺寸 · 正方形，32的倍数</label><input id="size" type="number" value="320" min="32" step="32" style="width:100%;padding:10px;background:#0d1622;border:1px solid var(--line);border-radius:8px;color:var(--text)">
+<label class="check"><input id="trusted" type="checkbox"><span>确认PT权重来源可信，允许在本机加载。</span></label>
+<button data-action="export" style="width:100%;margin-top:12px">导出并验证ONNX</button>
+<p class="hint">固定opset17、batch1，无图内NMS。导出后用真实图片核对PT与ONNX输出，自动记录版本及哈希。</p></div>
+<div><label class="field" for="compileOnnx">编译输入ONNX</label><select id="compileOnnx"><option value="">使用左侧配置中的ONNX</option></select>
+<div id="compileDetails" class="hint" style="padding:12px 0"></div>
+<p id="capabilities" class="hint"></p>
+<button data-action="compile" style="width:100%;margin-top:12px">使用配置校准集编译kmodel</button>
+<p class="hint">采用左侧配置的输入尺寸、类别、训练集校准数据和nncase版本。更换ONNX时先校验契约，再生成配置副本，原配置不改写。3张小型示例不包含校准集。</p>
+<div id="artifacts" class="hint" style="overflow-wrap:anywhere"></div></div>
+</div></details>
 <section class="card"><div class="jobhead"><h2>当前任务</h2><span id="status" class="status">尚未启动</span></div>
 <div id="stage">准备就绪。可以先执行环境检查或无板卡示例。</div><div class="rail"><span id="progress"></span></div>
 <pre id="log" class="console" aria-label="任务日志">等待任务启动…</pre>
@@ -38,17 +53,57 @@
 </div>
 <dialog id="viewer"><div class="dialogbar"><span>评测报告</span><button id="closeViewer">关闭</button></div><iframe id="reportFrame" title="评测报告" sandbox=""></iframe></dialog>
 <script>
-const $=id=>document.getElementById(id);let catalog=null,lastStatus=null;
-const labels={doctor:'环境检查',example:'钢球小型示例',local_check:'本地预检',board_check:'板端预检',benchmark:'完整实机评测'};
+const $=id=>document.getElementById(id);let catalog=null,lastStatus=null,activeJobId=null,pendingStart=false;
+const labels={doctor:'环境检查',example:'钢球小型示例',local_check:'本地预检',board_check:'板端预检',benchmark:'完整实机评测',export:'PT导出ONNX',compile:'INT8编译'};
 const stages={preflight:'本地预检',prepare_bundle:'生成部署包',probe_mtp:'发现CanMV存储',probe_serial:'发现串口',board_preflight:'检查板端条件',deploy:'部署文件',board_run:'板端推理',pull_results:'回收结果',verify_results:'校验结果',reference:'PC参考推理',evaluate:'生成报告',complete:'全部完成'};
 async function api(url,options){const r=await fetch(url,options);const data=await r.json();if(!r.ok)throw Error(data.error||r.statusText);return data}
 function option(select,value,text){const o=document.createElement('option');o.value=value;o.textContent=text;select.append(o)}
-function configChanged(){const c=catalog.configs.find(x=>x.path===$('config').value);$('details').replaceChildren();if(!c)return;for(const text of [`${c.samples}张图片 · ${c.classes.join(' / ')||'未设置类别'}`,`数据：${c.input}`,`预处理：${c.preprocess.color||'—'} / ${c.preprocess.letterbox_alignment||'—'}`,`nncase运行时配置：${c.runtime_version||'未指定'}`]){const d=document.createElement('div');d.textContent=text;$('details').append(d)}if(c.name==='steel-ball-mini')$('model').value='examples/steel_ball/mini/models/steel_ball.kmodel'}
-async function loadCatalog(){const oldConfig=$('config').value,oldModel=$('model').value,oldPort=$('port').value;catalog=await api('/api/catalog');$('config').replaceChildren();for(const c of catalog.configs)option($('config'),c.path,c.name);$('model').replaceChildren();for(const m of catalog.models)option($('model'),m,m);$('port').replaceChildren();option($('port'),'','自动发现 CanMV 串口');for(const p of catalog.ports)option($('port'),p.port,`${p.port} · ${p.description}`);$('config').value=oldConfig||'experiments/steel_ball_mini.json';if(!$('config').value&&catalog.configs.length)$('config').selectedIndex=0;configChanged();if(oldModel)$('model').value=oldModel;if(oldPort)$('port').value=oldPort;$('root').textContent=`项目目录：${catalog.root} · 服务仅监听本机 · 实机路径已验证Windows / 韦东山K230 / 指定CanMV固件`}
+function configChanged(){const c=catalog.configs.find(x=>x.path===$('config').value);$('details').replaceChildren();if(!c)return;for(const text of [`${c.samples}张图片 · ${c.classes.join(' / ')||'未设置类别'}`,`数据：${c.input}`,`预处理：${c.preprocess.color||'—'} / ${c.preprocess.letterbox_alignment||'—'}`,`nncase运行时配置：${c.runtime_version||'未指定'}`]){const d=document.createElement('div');d.textContent=text;$('details').append(d)}$('compileDetails').textContent=`配置：${c.name}；校准集：${c.calibration_dir||'未设置'}；数量：${c.calibration_count||0}张。`;if(c.name==='steel-ball-mini')$('model').value='examples/steel_ball/mini/models/steel_ball.kmodel'}
+async function loadCatalog(){
+ const previous=Object.fromEntries(['config','model','port','checkpoint','sample','compileOnnx'].map(id=>[id,$(id).value]));
+ catalog=await api('/api/catalog');$('config').replaceChildren();for(const c of catalog.configs)option($('config'),c.path,c.name);
+ for(const [id,values] of [['model',catalog.models],['checkpoint',catalog.checkpoints],['sample',catalog.images]]){
+  $(id).replaceChildren();for(const value of values||[])option($(id),value,value);
+ }
+ $('compileOnnx').replaceChildren();option($('compileOnnx'),'','使用左侧配置中的ONNX');for(const p of catalog.onnx_models||[])option($('compileOnnx'),p,p);
+ $('port').replaceChildren();option($('port'),'','自动发现 CanMV 串口');for(const p of catalog.ports)option($('port'),p.port,`${p.port} · ${p.description}`);
+ $('config').value=previous.config||'experiments/steel_ball_mini.json';if(!$('config').value&&catalog.configs.length)$('config').selectedIndex=0;
+ configChanged();
+ for(const id of ['model','port','checkpoint','sample','compileOnnx'])if(previous[id]&&[...$(id).options].some(o=>o.value===previous[id]))$(id).value=previous[id];
+ const missing=Object.entries(catalog.capabilities||{}).filter(([k,v])=>!v).map(([k])=>k);
+ $('capabilities').textContent=missing.length?'当前环境缺少：'+missing.join('、')+'；相关任务需先安装工具链。':'导出与编译依赖已发现；具体版本在执行时检查。';
+ $('root').textContent=`项目目录：${catalog.root} · 服务仅监听本机 · 实机路径已验证Windows / 韦东山K230 / 指定CanMV固件`;
+}
 function pct(x){return typeof x==='number'?(x*100).toFixed(2)+'%':'—'}
 async function history(){const rows=await api('/api/history');$('history').replaceChildren();$('reportCount').textContent=rows.length;$('map50').textContent=pct(rows[0]?.accuracy?.board_int8?.map50);$('integrity').textContent=rows[0]?.status||'—';if(!rows.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=4;td.textContent='尚无报告，运行内置示例即可生成第一份。';tr.append(td);$('history').append(tr)}for(const row of rows){const tr=document.createElement('tr');const title=document.createElement('td');title.textContent=row.name;const dir=document.createElement('small');dir.textContent=row.directory;title.append(dir);tr.append(title);const samples=document.createElement('td');samples.textContent=`${row.integrity.board_samples??'—'} / ${row.integrity.reference_samples??'—'}`;tr.append(samples);const status=document.createElement('td');status.textContent=row.status;tr.append(status);const td=document.createElement('td'),button=document.createElement('button');button.textContent='查看';button.style.padding='4px 9px';button.onclick=()=>{$('reportFrame').src='/report?path='+encodeURIComponent(row.report);$('viewer').showModal()};td.append(button);tr.append(td);$('history').append(tr)}}
-async function poll(){try{const {job}=await api('/api/state');if(job){$('status').textContent={running:'运行中',ok:'已完成',failed:'失败'}[job.status]||job.status;$('status').className='status '+job.status;const pipeline=job.pipeline;$('stage').textContent=`${labels[job.action]||job.action} · ${pipeline?(stages[pipeline.stage]||pipeline.stage):`步骤 ${job.step}/${job.steps}`} · ${job.id}`;const el=$('log'),nearBottom=el.scrollHeight-el.scrollTop-el.clientHeight<70;el.textContent=job.log||'正在启动…';if(nearBottom)el.scrollTop=el.scrollHeight;const matches=[...(job.log||'').matchAll(/KBENCH_BATCH_PROGRESS\s+(\d+)\s+(\d+)/g)];const last=matches.at(-1);const width=job.status==='ok'?100:job.status==='failed'?0:last?Math.max(5,Number(last[1])/Number(last[2])*75):8;$('progress').style.width=width+'%';document.querySelectorAll('[data-action]').forEach(b=>b.disabled=job.status==='running');if(job.error)$('alert').textContent=job.error;if(lastStatus==='running'&&job.status!=='running')await history();lastStatus=job.status}}catch(e){$('alert').textContent='连接中断：'+e.message}finally{setTimeout(poll,1200)}}
-document.querySelectorAll('[data-action]').forEach(button=>button.onclick=async()=>{try{$('alert').textContent='';if(['board_check','benchmark'].includes(button.dataset.action)&&!$('ack').checked)throw Error('请先勾选允许中断板端当前程序。');document.querySelectorAll('[data-action]').forEach(b=>b.disabled=true);await api('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json','X-Kbench-Token':catalog.token},body:JSON.stringify({action:button.dataset.action,config:$('config').value,model:$('model').value,port:$('port').value,ack_interrupt:$('ack').checked})});lastStatus='running';$('log').textContent='正在启动…'}catch(e){$('alert').textContent=e.message;document.querySelectorAll('[data-action]').forEach(b=>b.disabled=false)}});
+async function poll(){try{const {job}=await api('/api/state');if(job){
+ if(pendingStart||(activeJobId&&job.id!==activeJobId&&lastStatus==='running'))return;
+ $('status').textContent={running:'运行中',ok:'已完成',failed:'失败'}[job.status]||job.status;$('status').className='status '+job.status;
+ const pipeline=job.pipeline;$('stage').textContent=`${labels[job.action]||job.action} · ${pipeline?(stages[pipeline.stage]||pipeline.stage):`步骤 ${job.step}/${job.steps}`} · ${job.id}`;
+ const el=$('log'),nearBottom=el.scrollHeight-el.scrollTop-el.clientHeight<70;el.textContent=job.log||'正在启动…';if(nearBottom)el.scrollTop=el.scrollHeight;
+ const matches=[...(job.log||'').matchAll(/KBENCH_BATCH_PROGRESS\s+(\d+)\s+(\d+)/g)],last=matches.at(-1);
+ $('progress').style.width=(job.status==='ok'?100:job.status==='failed'?0:last?Math.max(5,Number(last[1])/Number(last[2])*75):8)+'%';
+ document.querySelectorAll('[data-action]').forEach(b=>b.disabled=job.status==='running');if(job.error)$('alert').textContent=job.error;
+ $('artifacts').replaceChildren();for(const path of job.artifacts||[]){const d=document.createElement('div');d.textContent=path;$('artifacts').append(d)}
+ if((lastStatus==='running'||lastStatus===null)&&job.status!=='running'){
+  await history();await loadCatalog();
+  if(job.status==='ok'&&job.action==='export'){const file=job.artifacts.find(p=>p.endsWith('.onnx'));if(file)$('compileOnnx').value=file;}
+  if(job.status==='ok'&&job.action==='compile'){
+   const file=job.artifacts.find(p=>p.endsWith('.kmodel'));if(file)$('model').value=file;
+   if(job.generated_config){$('config').value=job.generated_config;configChanged();if(file)$('model').value=file;}
+  }
+ }
+ lastStatus=job.status;
+}}catch(e){$('alert').textContent='连接中断：'+e.message}finally{setTimeout(poll,1200)}}
+document.querySelectorAll('[data-action]').forEach(button=>button.onclick=async()=>{try{
+ $('alert').textContent='';const action=button.dataset.action;
+ if(['board_check','benchmark'].includes(action)&&!$('ack').checked)throw Error('请先勾选允许中断板端当前程序。');
+ if(action==='export'&&!$('trusted').checked)throw Error('请先确认PT权重来源可信。');
+ pendingStart=true;document.querySelectorAll('[data-action]').forEach(b=>b.disabled=true);
+ const started=await api('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json','X-Kbench-Token':catalog.token},body:JSON.stringify({action,config:$('config').value,model:$('model').value,port:$('port').value,ack_interrupt:$('ack').checked,checkpoint:$('checkpoint').value,sample:$('sample').value,size:Number($('size').value),ack_trusted_pt:$('trusted').checked,onnx:$('compileOnnx').value})});
+ activeJobId=started.id;pendingStart=false;
+ lastStatus='running';$('log').textContent='正在启动…';$('status').textContent='运行中';$('status').className='status running';$('progress').style.width='0%';
+}catch(e){pendingStart=false;$('alert').textContent=e.message;document.querySelectorAll('[data-action]').forEach(b=>b.disabled=false)}});
 $('config').onchange=configChanged;$('refresh').onclick=async()=>{try{await loadCatalog();await history()}catch(e){$('alert').textContent=e.message}};$('closeViewer').onclick=()=>$('viewer').close();
 (async()=>{try{await loadCatalog();await history();poll()}catch(e){$('alert').textContent='初始化失败：'+e.message}})();
 </script>

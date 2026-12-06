@@ -8,6 +8,7 @@ __pycache__/
 work/
 build/
 dist/
+experiments/gui_*.json
 tmp/
 gmodel_dump_dir/
 .codex/
