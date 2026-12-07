@@ -11,10 +11,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from kbench.gui import Dashboard
+from kbench.desktop_dataset import DatasetPanel
 
 
 BG, PANEL, FIELD, TEXT, MUTED, ACCENT = "#0b1119", "#142131", "#0f1925", "#edf4fc", "#acbdce", "#62e2bc"
-WORKFLOW_TABS = ("评测", "模型准备", "结果报告")
+WORKFLOW_TABS = ("数据集", "评测", "模型准备", "结果报告")
 
 
 def read_report(root, relative):
@@ -77,19 +78,22 @@ class Desktop:
     def _build(self):
         outer = ttk.Frame(self.window, padding=24)
         outer.pack(fill="both", expand=True)
+        outer.columnconfigure(0, weight=1)
+        outer.rowconfigure(2, weight=1)
         header = ttk.Frame(outer)
-        header.pack(fill="x")
+        header.grid(row=0, column=0, sticky='ew')
         ttk.Label(header, text="K230 Bench", style="Title.TLabel").pack(side="left")
         ttk.Label(header, text="原生桌面客户端  /  本地任务引擎", style="Muted.TLabel").pack(side="left", padx=20)
         ttk.Button(header, text="项目与引擎设置", command=self.settings).pack(side="right")
         ttk.Button(header, text="新建项目向导", command=self.project_wizard).pack(side="right", padx=10)
         self.location = ttk.Label(outer, style="Muted.TLabel")
-        self.location.pack(fill="x", pady=(8, 16))
-        self.notebook = ttk.Notebook(outer)
-        self.notebook.pack(fill="both", expand=True)
-        bench, prepare, reports = [ttk.Frame(self.notebook, padding=18) for _ in WORKFLOW_TABS]
-        for frame, title in zip((bench, prepare, reports), WORKFLOW_TABS):
+        self.location.grid(row=1, column=0, sticky='ew', pady=(8, 16))
+        self.notebook = ttk.Notebook(outer, height=360)
+        self.notebook.grid(row=2, column=0, sticky='nsew')
+        dataset, bench, prepare, reports = [ttk.Frame(self.notebook, padding=18) for _ in WORKFLOW_TABS]
+        for frame, title in zip((dataset, bench, prepare, reports), WORKFLOW_TABS):
             self.notebook.add(frame, text=title)
+        self.dataset_panel = DatasetPanel(self, dataset)
         self._combo(bench, "config", "实验配置", 0)
         self.fields["config"].bind("<<ComboboxSelected>>", lambda _: self.describe_config())
         self._combo(bench, "model", "K230模型", 1)
@@ -132,18 +136,25 @@ class Desktop:
         for text, command in (("查看指标", self.show_report), ("导出HTML报告", self.export_report), ("打开结果目录", self.open_results), ("刷新", self.refresh)):
             ttk.Button(row, text=text, command=command).pack(side="left", padx=(0, 10))
         ttk.Label(reports, text="指标在原生窗口内展示；HTML仅在主动导出时保存，不会打开浏览器。", style="Muted.TLabel").pack(anchor="w")
-        self.status = ttk.Label(outer, text="准备就绪", style="Muted.TLabel")
-        self.status.pack(fill="x", pady=(14, 6))
+        status_row = ttk.Frame(outer)
+        status_row.grid(row=3, column=0, sticky='ew', pady=(10, 6))
+        self.status = ttk.Label(status_row, text="准备就绪", style="Muted.TLabel")
+        self.status.pack(side='left', fill='x', expand=True)
+        self.log_visible = tk.BooleanVar(value=False)
+        ttk.Checkbutton(status_row, text='显示任务日志', variable=self.log_visible,
+                        command=lambda: self.log_frame.grid() if self.log_visible.get() else self.log_frame.grid_remove()).pack(side='right')
         self.progress = ttk.Progressbar(outer, mode="indeterminate")
-        self.progress.pack(fill="x", pady=(0, 8))
+        self.progress.grid(row=4, column=0, sticky='ew', pady=(0, 8))
         log_frame = ttk.Frame(outer)
-        log_frame.pack(fill="both", expand=True)
-        self.log = tk.Text(log_frame, height=11, background="#080f18", foreground=TEXT, insertbackground=TEXT,
+        self.log_frame = log_frame
+        log_frame.grid(row=5, column=0, sticky='nsew')
+        self.log = tk.Text(log_frame, height=6, background="#080f18", foreground=TEXT, insertbackground=TEXT,
                            font=("Consolas", 10), relief="flat", wrap="word", padx=14, pady=12, state="disabled")
         scrollbar = ttk.Scrollbar(log_frame, command=self.log.yview)
         self.log.configure(yscrollcommand=scrollbar.set)
         self.log.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+        log_frame.grid_remove()
 
     def _combo(self, parent, key, label, row):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 18), pady=8)
@@ -159,6 +170,7 @@ class Desktop:
     def refresh(self):
         try:
             self.catalog = self.backend.catalog()
+            self.dataset_panel.refresh_reports(self.catalog)
             lists = {"config": [c["path"] for c in self.catalog["configs"]], "model": self.catalog["models"],
                      "checkpoint": self.catalog["checkpoints"], "sample": self.catalog["images"],
                      "onnx": [""] + self.catalog["onnx_models"], "port": [""] + [p["port"] for p in self.catalog["ports"]]}
@@ -202,6 +214,7 @@ class Desktop:
             self.progress.start(12)
             for button in self.actions:
                 button.state(["disabled"])
+            return job
         except Exception as exc:
             messagebox.showerror("任务未启动", str(exc), parent=self.window)
 
@@ -229,7 +242,12 @@ class Desktop:
                     for button in self.actions:
                         button.state(["!disabled"])
                     self.refresh()
+                    if state == 'failed':
+                        self.log_visible.set(True)
+                        self.log_frame.grid()
+                        self.dataset_panel.failed(job)
                     if state == "ok":
+                        self.dataset_panel.completed(job)
                         if job.get("workspace_result"):
                             result = job["workspace_result"]
                             self.fields["config"].set(result["config"])

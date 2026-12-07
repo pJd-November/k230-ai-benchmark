@@ -11,5 +11,10 @@ New Project Wizard imports PT/ONNX, validation images, YOLO labels and optional
 calibration images/kmodel. It copies assets and creates configuration files.
 The three-image example runs with Ctrl+R without a connected board.
 
+The Dataset page works without a model: inspect YOLO train/val images and labels,
+browse boxes, locate errors, launch an existing LabelImg, and export training YAML.
+It does not train models or automatically edit source labels. Double-click the
+image for a larger view; task logs are expandable and open automatically on failure.
+
 Guides in the source project: docs/desktop.md and docs/workstation.md
 Project: https://github.com/pJd-November/k230-ai-benchmark

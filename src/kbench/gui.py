@@ -68,6 +68,8 @@ class Dashboard:
             ports = []
         return {"configs": configs, "models": files[".kmodel"], "checkpoints": files[".pt"],
                 "onnx_models": files[".onnx"], "images": images, "ports": ports,
+                "dataset_reports": [p.relative_to(self.root).as_posix() for p in sorted(
+                    (self.root / 'runs/gui_jobs').glob('*/dataset_report.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:100]],
                 "capabilities": {name: importlib.util.find_spec(name) is not None
                                  for name in ("torch", "ultralytics", "onnx", "onnxruntime", "nncase")},
                 "root": str(self.root), "token": self.token}
@@ -75,6 +77,24 @@ class Dashboard:
     def plan(self, action, config_value, model_value, port, job_dir, payload=None):
         payload = payload or {}
         prefix = [self.python_executable, "-u", "-B", "-m", "kbench"]
+        if action == 'dataset_scan':
+            if not isinstance(payload.get('dataset'), dict):
+                raise ValueError('缺少数据集检查参数')
+            return [prefix[:4] + ['kbench.dataset', 'scan', '--request', str(job_dir / 'dataset_request.json'),
+                                 '--output', str(job_dir / 'dataset_report.json')]]
+        if action in {'dataset_preview', 'dataset_export'}:
+            report = project_file(self.root, payload.get('dataset_report'), '.json')
+            if not report.is_relative_to(self.root / 'runs') or report.name != 'dataset_report.json':
+                raise ValueError('请选择项目runs中的数据集检查报告')
+            command = prefix[:4] + ['kbench.dataset', 'render' if action == 'dataset_preview' else 'export', '--report', str(report)]
+            if action == 'dataset_preview':
+                index = payload.get('image_index')
+                if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+                    raise ValueError('图片索引无效')
+                command += ['--index', str(index), '--output', str(job_dir / 'dataset_frame_result.json')]
+            else:
+                command += ['--project', str(self.root), '--output', str(job_dir / 'dataset_export_result.json')]
+            return [command]
         if action == "preview":
             from kbench.preview import validate_source
             source = validate_source(payload.get("source"))
@@ -168,6 +188,8 @@ class Dashboard:
             job_dir.mkdir(parents=True)
             if action == "new_project":
                 (job_dir / "workspace_request.json").write_text(json.dumps(payload["workspace"], ensure_ascii=False), encoding="utf-8")
+            if action == 'dataset_scan':
+                (job_dir / 'dataset_request.json').write_text(json.dumps(payload['dataset'], ensure_ascii=False), encoding='utf-8')
             self.job = {"id": job_id, "action": action, "status": "running", "step": 0,
                         "steps": len(commands), "started_utc": datetime.now(timezone.utc).isoformat(),
                         "directory": job_dir.relative_to(self.root).as_posix(),
@@ -223,7 +245,7 @@ class Dashboard:
                 config_copy = self.root / "experiments" / ("gui_" + job_dir.name + ".json")
                 if config_copy.is_file():
                     self.job["generated_config"] = config_copy.relative_to(self.root).as_posix()
-                for name in ("workspace_result", "engine_report"):
+                for name in ("workspace_result", "engine_report", "dataset_frame_result", "dataset_export_result"):
                     result_path = job_dir / (name + ".json")
                     if result_path.is_file():
                         self.job[name] = json.loads(result_path.read_text(encoding="utf-8"))

@@ -24,6 +24,7 @@ dependencies = ["pyserial>=3.5,<4"]
 [project.optional-dependencies]
 export = ["ultralytics==8.4.104", "onnx>=1.16,<2", "onnxruntime>=1.18,<2"]
 yaml = ["PyYAML>=6.0"]
+dataset = ["PyYAML>=6.0", "numpy>=1.24,<3", "opencv-python-headless>=4.10,<5"]
 onnx = [
   "onnx>=1.16,<2",
   "onnxruntime>=1.18,<2",

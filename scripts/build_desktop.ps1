@@ -13,7 +13,7 @@ try {
         --distpath dist --workpath tmp/desktop-build --specpath tmp `
         --exclude-module numpy --exclude-module onnx --exclude-module onnxruntime `
         --exclude-module torch --exclude-module ultralytics --exclude-module nncase `
-        --exclude-module cv2 --exclude-module pytest --exclude-module PySide6 `
+        --exclude-module cv2 --exclude-module yaml --exclude-module pytest --exclude-module PySide6 `
         scripts/desktop_entry.py
     if ($LASTEXITCODE -ne 0) { throw "Desktop build failed" }
     Copy-Item -LiteralPath (Join-Path $projectRoot "LICENSE") -Destination (Join-Path $projectRoot "dist\K230BenchDesktop\LICENSE.txt")
