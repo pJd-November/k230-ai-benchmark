@@ -12,10 +12,11 @@ from tkinter import filedialog, messagebox, ttk
 
 from kbench.gui import Dashboard
 from kbench.desktop_dataset import DatasetPanel
+from kbench.desktop_training import TrainingPanel
 
 
 BG, PANEL, FIELD, TEXT, MUTED, ACCENT = "#0b1119", "#142131", "#0f1925", "#edf4fc", "#acbdce", "#62e2bc"
-WORKFLOW_TABS = ("数据集", "评测", "模型准备", "结果报告")
+WORKFLOW_TABS = ("数据集", "训练", "模型准备", "评测", "结果报告")
 
 
 def read_report(root, relative):
@@ -90,10 +91,11 @@ class Desktop:
         self.location.grid(row=1, column=0, sticky='ew', pady=(8, 16))
         self.notebook = ttk.Notebook(outer, height=360)
         self.notebook.grid(row=2, column=0, sticky='nsew')
-        dataset, bench, prepare, reports = [ttk.Frame(self.notebook, padding=18) for _ in WORKFLOW_TABS]
-        for frame, title in zip((dataset, bench, prepare, reports), WORKFLOW_TABS):
+        dataset, training, prepare, bench, reports = [ttk.Frame(self.notebook, padding=18) for _ in WORKFLOW_TABS]
+        for frame, title in zip((dataset, training, prepare, bench, reports), WORKFLOW_TABS):
             self.notebook.add(frame, text=title)
         self.dataset_panel = DatasetPanel(self, dataset)
+        self.training_panel = TrainingPanel(self, training)
         self._combo(bench, "config", "实验配置", 0)
         self.fields["config"].bind("<<ComboboxSelected>>", lambda _: self.describe_config())
         self._combo(bench, "model", "K230模型", 1)
@@ -171,6 +173,7 @@ class Desktop:
         try:
             self.catalog = self.backend.catalog()
             self.dataset_panel.refresh_reports(self.catalog)
+            self.training_panel.refresh(self.catalog)
             lists = {"config": [c["path"] for c in self.catalog["configs"]], "model": self.catalog["models"],
                      "checkpoint": self.catalog["checkpoints"], "sample": self.catalog["images"],
                      "onnx": [""] + self.catalog["onnx_models"], "port": [""] + [p["port"] for p in self.catalog["ports"]]}
@@ -224,7 +227,11 @@ class Desktop:
             if job:
                 state = job["status"]
                 pipeline = job.get("pipeline", {})
+                if job.get('training'):
+                    self.training_panel.update(job['training'])
                 self.status.configure(text=f"{ {'running':'运行中','ok':'已完成','failed':'失败'}.get(state,state)} · {job['action']} · {pipeline.get('stage', str(job['step']) + '/' + str(job['steps']))} · {job['id']}")
+                if job.get('training', {}).get('state') == 'stopped' and state != 'running':
+                    self.status.configure(text=f"已停止 · train · {job['id']}")
                 text = job.get("log", "正在启动…")
                 if job.get("error"):
                     text += "\n" + job["error"]
@@ -242,6 +249,7 @@ class Desktop:
                     for button in self.actions:
                         button.state(["!disabled"])
                     self.refresh()
+                    self.training_panel.completed(job)
                     if state == 'failed':
                         self.log_visible.set(True)
                         self.log_frame.grid()
@@ -349,7 +357,7 @@ class Desktop:
 
     def close(self):
         if self.backend.job and self.backend.job["status"] == "running":
-            messagebox.showinfo("任务运行中", "请等待任务结束后关闭客户端，避免中断部署或编译。", parent=self.window)
+            messagebox.showinfo("任务运行中", "请等待任务结束后关闭客户端，避免中断部署或编译；训练可先请求停止，等待本轮保存结束。", parent=self.window)
             return
         self.window.destroy()
 

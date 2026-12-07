@@ -53,6 +53,8 @@ class Dashboard:
         for folder in ("models", "artifacts", "examples"):
             for path in sorted((self.root / folder).rglob("*")):
                 if path.is_file() and path.suffix in files and path.resolve().is_relative_to(self.root):
+                    if folder == 'artifacts' and path.suffix == '.pt' and path.is_relative_to(self.root / 'artifacts/training') and path.name not in {'best.pt', 'last.pt'}:
+                        continue
                     files[path.suffix].append(path.relative_to(self.root).as_posix())
         images = []
         for folder in ("examples", "datasets", "图片及标签"):
@@ -70,6 +72,8 @@ class Dashboard:
                 "onnx_models": files[".onnx"], "images": images, "ports": ports,
                 "dataset_reports": [p.relative_to(self.root).as_posix() for p in sorted(
                     (self.root / 'runs/gui_jobs').glob('*/dataset_report.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:100]],
+                "training_manifests": [p.relative_to(self.root).as_posix() for p in sorted(
+                    (self.root / 'artifacts/training').glob('*/training_manifest.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:100]],
                 "capabilities": {name: importlib.util.find_spec(name) is not None
                                  for name in ("torch", "ultralytics", "onnx", "onnxruntime", "nncase")},
                 "root": str(self.root), "token": self.token}
@@ -77,6 +81,25 @@ class Dashboard:
     def plan(self, action, config_value, model_value, port, job_dir, payload=None):
         payload = payload or {}
         prefix = [self.python_executable, "-u", "-B", "-m", "kbench"]
+        if action == 'train':
+            from kbench.training import validate_parameters
+            request = payload.get('training')
+            validate_parameters(request)
+            if request.get('resume_manifest'):
+                manifest = project_file(self.root, request['resume_manifest'], '.json')
+                if not manifest.is_relative_to(self.root / 'artifacts/training') or manifest.name != 'training_manifest.json':
+                    raise ValueError('续训须选择本项目生成的training_manifest.json')
+            else:
+                report = project_file(self.root, request.get('dataset_report'), '.json')
+                if not report.is_relative_to(self.root / 'runs') or report.name != 'dataset_report.json':
+                    raise ValueError('请选择数据集检查报告')
+                checkpoint = Path(request.get('checkpoint', ''))
+                checkpoint = checkpoint if checkpoint.is_absolute() else self.root / checkpoint
+                if not checkpoint.is_file() or checkpoint.suffix.lower() != '.pt':
+                    raise ValueError('请选择已有本地PT，不会自动下载')
+            return [prefix[:4] + ['kbench.training', '--request', str(job_dir / 'training_request.json'),
+                                 '--output', str(self.root / 'artifacts/training' / job_dir.name),
+                                 '--stop', str(job_dir / 'stop.request')]]
         if action == 'dataset_scan':
             if not isinstance(payload.get('dataset'), dict):
                 raise ValueError('缺少数据集检查参数')
@@ -190,6 +213,8 @@ class Dashboard:
                 (job_dir / "workspace_request.json").write_text(json.dumps(payload["workspace"], ensure_ascii=False), encoding="utf-8")
             if action == 'dataset_scan':
                 (job_dir / 'dataset_request.json').write_text(json.dumps(payload['dataset'], ensure_ascii=False), encoding='utf-8')
+            if action == 'train':
+                (job_dir / 'training_request.json').write_text(json.dumps(payload['training'], ensure_ascii=False), encoding='utf-8')
             self.job = {"id": job_id, "action": action, "status": "running", "step": 0,
                         "steps": len(commands), "started_utc": datetime.now(timezone.utc).isoformat(),
                         "directory": job_dir.relative_to(self.root).as_posix(),
@@ -207,6 +232,13 @@ class Dashboard:
         with self.lock:
             if self.job and self.job["status"] == "running" and self.job["action"] == "preview":
                 (self.root / self.job["directory"] / "stop.request").touch()
+
+    def stop_training(self):
+        with self.lock:
+            if self.job and self.job['status'] == 'running' and self.job['action'] == 'train':
+                (self.root / self.job['directory'] / 'stop.request').touch()
+                return True
+        return False
 
     def _execute(self, commands, job_dir):
         try:
@@ -249,6 +281,9 @@ class Dashboard:
                     result_path = job_dir / (name + ".json")
                     if result_path.is_file():
                         self.job[name] = json.loads(result_path.read_text(encoding="utf-8"))
+                training_result = self.root / 'artifacts/training' / job_dir.name / 'training_result.json'
+                if self.job['action'] == 'train' and training_result.is_file():
+                    self.job['training_result'] = json.loads(training_result.read_text(encoding='utf-8'))
                 self._save()
         except Exception as exc:
             with self.lock:
@@ -260,6 +295,7 @@ class Dashboard:
         import os
         env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI_") and k != "_MEIPASS2"}
         env.update(PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        env.update(YOLO_OFFLINE='true', YOLO_AUTOINSTALL='false')
         if root is not None:
             cache = Path(root) / "work/runtime/ultralytics"
             cache.mkdir(parents=True, exist_ok=True)
@@ -288,6 +324,11 @@ class Dashboard:
                 job["pipeline"] = json.loads(stage.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 pass
+            if job['action'] == 'train':
+                try:
+                    job['training'] = json.loads((self.root / 'artifacts/training' / folder.name / 'training_status.json').read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    pass
         return {"job": job}
 
     def history(self):
