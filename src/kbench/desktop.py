@@ -14,6 +14,7 @@ from kbench.gui import Dashboard
 
 
 BG, PANEL, FIELD, TEXT, MUTED, ACCENT = "#0b1119", "#142131", "#0f1925", "#edf4fc", "#acbdce", "#62e2bc"
+WORKFLOW_TABS = ("评测", "模型准备", "结果报告")
 
 
 def read_report(root, relative):
@@ -86,8 +87,8 @@ class Desktop:
         self.location.pack(fill="x", pady=(8, 16))
         self.notebook = ttk.Notebook(outer)
         self.notebook.pack(fill="both", expand=True)
-        bench, prepare, camera, reports = [ttk.Frame(self.notebook, padding=18) for _ in range(4)]
-        for frame, title in ((bench, "评测"), (prepare, "模型准备"), (camera, "实时预览"), (reports, "结果报告")):
+        bench, prepare, reports = [ttk.Frame(self.notebook, padding=18) for _ in WORKFLOW_TABS]
+        for frame, title in zip((bench, prepare, reports), WORKFLOW_TABS):
             self.notebook.add(frame, text=title)
         self._combo(bench, "config", "实验配置", 0)
         self.fields["config"].bind("<<ComboboxSelected>>", lambda _: self.describe_config())
@@ -120,31 +121,6 @@ class Desktop:
         self._button(row, "使用所选实验配置编译kmodel", "compile", True)
         ttk.Label(prepare, text="编译使用“评测”页选定配置的训练校准集、类别和输入尺寸。空白ONNX表示使用配置原模型。\n导出和编译产物分别保存到独立目录，成功后自动选入界面。", style="Muted.TLabel", wraplength=1000).grid(row=7, column=0, columnspan=2, sticky="w", pady=12)
         prepare.columnconfigure(1, weight=1)
-        ttk.Label(camera, text="RTSP地址 / 本地测试视频").grid(row=0, column=0, sticky="w", pady=10)
-        self.preview_source = ttk.Entry(camera, width=70)
-        self.preview_source.grid(row=0, column=1, sticky="ew", padx=12)
-        def choose_video():
-            path = filedialog.askopenfilename(parent=self.window, title="选择离线测试视频", filetypes=[("视频", "*.avi *.mp4 *.mkv *.mov")])
-            if path:
-                self.preview_source.delete(0, "end")
-                self.preview_source.insert(0, path)
-        ttk.Button(camera, text="测试视频", command=choose_video).grid(row=0, column=2)
-        ttk.Label(camera, text="模式").grid(row=1, column=0, sticky="w", pady=10)
-        self.preview_mode = ttk.Combobox(camera, values=["仅图传预览", "PC ONNX检测（非KPU）"], state="readonly")
-        self.preview_mode.current(0)
-        self.preview_mode.grid(row=1, column=1, sticky="ew", padx=12)
-        ttk.Label(camera, text="PC检测置信度").grid(row=2, column=0, sticky="w", pady=10)
-        self.preview_confidence = ttk.Entry(camera, width=12)
-        self.preview_confidence.insert(0, "0.25")
-        self.preview_confidence.grid(row=2, column=1, sticky="w", padx=12)
-        row = ttk.Frame(camera)
-        row.grid(row=3, column=0, columnspan=3, sticky="w", pady=12)
-        self._button(row, "开始预览", "preview", True)
-        ttk.Button(row, text="停止预览", command=self.backend_stop_preview).pack(side="left", padx=10)
-        ttk.Label(camera, text="先在K230上运行已有图传服务，再填写其RTSP地址；本功能不会改写main.py或自动启动摄像头。\nPC ONNX模式使用“评测”页所选配置。仅画面接收和PC检测，不能作为K230帧率或精度评测。\n更换模式/阈值后重新启动预览。窗口最多刷新5次/秒，流读取有超时保护。", style="Muted.TLabel", wraplength=1000).grid(row=4, column=0, columnspan=3, sticky="w", pady=12)
-        camera.columnconfigure(1, weight=1)
-        self.preview_popup = None
-        self.preview_mtime = None
         self.history = ttk.Treeview(reports, columns=("name", "samples", "map", "status"), show="headings", selectmode="browse", height=7)
         for key, title, width in (("name", "实验", 420), ("samples", "板端 / 参考", 120), ("map", "板端mAP50", 120), ("status", "状态", 120)):
             self.history.heading(key, text=title)
@@ -220,17 +196,12 @@ class Desktop:
         try:
             if action == "export":
                 payload["size"] = int(self.size.get())
-            if action == "preview":
-                payload.update(source=self.preview_source.get(), mode="pc" if self.preview_mode.current() == 1 else "stream",
-                               confidence=float(self.preview_confidence.get()))
             job = self.backend.start(payload)
             self.last_job, self.last_status = job["id"], "running"
             self.status.configure(text=f"运行中 · {action} · {job['id']}")
             self.progress.start(12)
             for button in self.actions:
                 button.state(["disabled"])
-            if action == "preview":
-                self.open_preview_window()
         except Exception as exc:
             messagebox.showerror("任务未启动", str(exc), parent=self.window)
 
@@ -239,8 +210,6 @@ class Desktop:
             job = self.backend.snapshot()["job"]
             if job:
                 state = job["status"]
-                if job["action"] == "preview":
-                    self.update_preview(job)
                 pipeline = job.get("pipeline", {})
                 self.status.configure(text=f"{ {'running':'运行中','ok':'已完成','failed':'失败'}.get(state,state)} · {job['action']} · {pipeline.get('stage', str(job['step']) + '/' + str(job['steps']))} · {job['id']}")
                 text = job.get("log", "正在启动…")
@@ -295,48 +264,6 @@ class Desktop:
         if not selected:
             raise ValueError("请先选择一条报告")
         return self.reports[int(selected[0])]
-
-    def open_preview_window(self):
-        if self.preview_popup is not None and self.preview_popup.winfo_exists():
-            self.preview_popup.destroy()
-        popup = tk.Toplevel(self.window)
-        popup.title("实时预览 · 画面接收 / PC检测，不代表KPU推理")
-        popup.geometry("800x620")
-        popup.configure(background=BG)
-        self.preview_popup = popup
-        self.preview_mtime = None
-        self.preview_info = ttk.Label(popup, text="正在连接视频源…", wraplength=760)
-        self.preview_info.pack(fill="x", padx=18, pady=14)
-        self.preview_picture = ttk.Label(popup, text="等待画面")
-        self.preview_picture.pack(fill="both", expand=True, padx=18)
-        ttk.Button(popup, text="停止预览", command=self.backend_stop_preview).pack(pady=14)
-        def close():
-            self.backend_stop_preview()
-            popup.destroy()
-        popup.protocol("WM_DELETE_WINDOW", close)
-
-    def backend_stop_preview(self):
-        self.backend.stop_preview()
-
-    def update_preview(self, job):
-        if self.preview_popup is None or not self.preview_popup.winfo_exists():
-            return
-        folder = self.project / job["directory"]
-        try:
-            state = json.loads((folder / "preview_status.json").read_text(encoding="utf-8"))
-            frame = folder / "frame.ppm"
-            if frame.is_file() and frame.stat().st_mtime_ns != self.preview_mtime:
-                self.preview_photo = tk.PhotoImage(file=str(frame))
-                self.preview_picture.configure(image=self.preview_photo, text="")
-                self.preview_mtime = frame.stat().st_mtime_ns
-            mode = "PC CPU ONNX检测" if state["mode"] == "pc" else "仅接收图传画面"
-            source = "RTSP实时流" if state["source_kind"] == "RTSP" else "本地测试视频（非摄像头）"
-            inference = f" · PC检测{state['pc_detection_ms']:.1f}ms" if state.get("pc_detection_ms") is not None else ""
-            self.preview_info.configure(text=f"{source} · {mode} · {state['status']}\n接收{state['received_frames']}帧 · 窗口刷新上限5Hz{inference}\n{state.get('error', '')}")
-        except (OSError, ValueError, tk.TclError):
-            pass
-        if job.get("error") or job["status"] == "failed":
-            self.preview_info.configure(text="预览失败，请查看主窗口日志。")
 
     def show_report(self):
         try:
@@ -404,10 +331,6 @@ class Desktop:
 
     def close(self):
         if self.backend.job and self.backend.job["status"] == "running":
-            if self.backend.job["action"] == "preview":
-                self.backend_stop_preview()
-                self.window.after(300, self.close)
-                return
             messagebox.showinfo("任务运行中", "请等待任务结束后关闭客户端，避免中断部署或编译。", parent=self.window)
             return
         self.window.destroy()

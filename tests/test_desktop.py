@@ -12,6 +12,13 @@ def test_external_engine_is_used_for_task_commands(tmp_path):
     assert command[1:] == ["-u", "-B", "-m", "kbench", "doctor"]
 
 
+def test_native_client_exposes_only_core_workflow_tabs():
+    pytest.importorskip("tkinter")
+    from kbench.desktop import WORKFLOW_TABS, Desktop
+    assert WORKFLOW_TABS == ("评测", "模型准备", "结果报告")
+    assert not hasattr(Desktop, "open_preview_window")
+
+
 def test_native_report_rejects_directory_escape(tmp_path):
     # Import only on hosts that provide Tk; Linux CI may not ship its bindings.
     pytest.importorskip("tkinter")
